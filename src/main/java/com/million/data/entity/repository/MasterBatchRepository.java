@@ -6,6 +6,4 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface MasterBatchRepository extends JpaRepository<MasterBatch, Long> {
-    // Example custom query if needed:
-    // Optional<MasterBatch> findTopByOrderByStartTimeDesc();
 }

@@ -37,7 +37,7 @@ java -jar target/millionRecord-*.jar --batch.scheduler.enabled=false --batch.wor
   (`docker inspect millionrecord-pg --format '{{range .Config.Env}}{{println .}}{{end}}'`).
   Never write it into files, commands you echo, or commit messages.
 
-## Current behaviour (as of v1.1.0)
+## Current behaviour (as of v1.2.0)
 
 - A run processes the **first N students by ID**.
   - N defaults to `batch.student-count` (100000) and can be at most `batch.max-student-count` (2000000).
@@ -161,5 +161,6 @@ was renamed by hand. Later releases don't have this problem.
 | v1.0.0 | Known issues fixed (#1); resume after failure and REST endpoints (#2); monitoring UI (#3) |
 | v1.0.1 | `students.processed_at` with one bulk UPDATE per sub-batch; `work-delay-ms` 10 → 2 (#5) |
 | v1.1.0 | Student count per run from the UI or `?count=` (1 to 2M, default 100K); `batch.seed-count` replaced by `batch.student-count` and `batch.max-student-count`; sub-batch polling without loading IDs (#7) |
+| v1.2.0 | Threads per run (`?threads=`, UI) optionally on virtual threads; stop / stop-all (`/stop-batch`); connection pool 10; dashboard reorganised into two halves at full width (#10); `CLAUDE.md` (#9) |
 
-`master` is now on `1.1.1-SNAPSHOT`. The `subbatch` branch is an old experiment; don't merge it.
+`master` is on `1.2.1-SNAPSHOT` once #10 is merged. The `subbatch` branch is an old experiment; don't merge it.

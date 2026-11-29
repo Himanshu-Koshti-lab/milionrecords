@@ -367,8 +367,9 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
+| 2026-11-29 | _next_ | Version bumped to `1.2.1-SNAPSHOT` for development after the v1.2.0 release |
 | 2026-11-29 | **v1.2.0** | Release (#10): threads chosen per run in the UI or with `?threads=` (1 to `batch.max-threads`, default `batch.threads`), optionally on virtual threads (`?virtualThreads=`, `batch.virtual-threads`), each run with its own worker pool and its threads recorded; stop a run with **Stop** / **Stop all** or `POST /stop-batch[?now=true]`, resumable by the next run for the same count; connection pool set to 10 (`DB_POOL_SIZE`); dashboard reorganised (Start a run panel, full width, larger text, two halves from 1700 px). Also `CLAUDE.md` for Claude Code sessions (#9) |
-| 2026-11-29 | _next_ | Version bumped to `1.1.1-SNAPSHOT` for development after the v1.1.0 release |
+| 2026-11-29 | `6b3ecd1` | Version bumped to `1.1.1-SNAPSHOT` for development after the v1.1.0 release |
 | 2026-11-29 | **v1.1.0** | Release (#7): student count per run chosen in the UI or with `?count=` (1 to 2M, default 100K); missing students are generated; `batch.seed-count` replaced by `batch.student-count` / `batch.max-student-count`; sub-batch endpoint no longer loads student IDs; dense timeline for many sub-batches |
 | 2026-11-29 | `8bea864` | Version bumped to `1.0.2-SNAPSHOT` for development after the v1.0.1 release |
 | 2026-11-29 | **v1.0.1** | Release: `students.processed_at` set with one bulk UPDATE per sub-batch; default `batch.work-delay-ms` 10 → 2 |

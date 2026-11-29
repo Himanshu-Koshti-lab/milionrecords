@@ -1,5 +1,7 @@
 package com.million.data.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -21,6 +23,8 @@ public class SubBatch {
 
     private Integer batchNumber;
 
+    /** Not serialized to JSON: a sub-batch can hold thousands of IDs. See {@link #getStudentCount()}. */
+    @JsonIgnore
     @Column(name = "student_id")
     private List<Long> studentIds;
 
@@ -32,6 +36,11 @@ public class SubBatch {
 
 
     private Long masterBatch_id;
+
+    @JsonProperty
+    public int getStudentCount() {
+        return studentIds == null ? 0 : studentIds.size();
+    }
 
     public enum Status {
         NOT_STARTED,

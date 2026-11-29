@@ -1,11 +1,13 @@
 package com.million.data.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -46,6 +48,8 @@ public class Student implements Persistable<Long> {
      */
     @Transient
     @ToString.Exclude
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
     private boolean newEntity = true;
 
     public Student(Long id, String name, String deptName, int age) {
@@ -56,6 +60,7 @@ public class Student implements Persistable<Long> {
     }
 
     @Override
+    @JsonIgnore
     public boolean isNew() {
         return newEntity;
     }

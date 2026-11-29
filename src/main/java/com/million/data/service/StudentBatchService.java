@@ -15,11 +15,13 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 @Slf4j
@@ -29,7 +31,9 @@ public class StudentBatchService {
     private final MasterBatchRepository masterBatchRepository;
     private final SubBatchRepository subBatchRepository;
     private final BatchProperties properties;
-    private final ExecutorService executor; // processing threads
+    private final ExecutorService executor;        // processing threads
+    private final ExecutorService triggerExecutor; // runs manually triggered batches off the request thread
+    private final AtomicBoolean running = new AtomicBoolean(false);
 
     public StudentBatchService(StudentRepository studentRepository,
                                MasterBatchRepository masterBatchRepository,
@@ -40,23 +44,107 @@ public class StudentBatchService {
         this.subBatchRepository = subBatchRepository;
         this.properties = properties;
         this.executor = Executors.newFixedThreadPool(properties.threads());
+        this.triggerExecutor = Executors.newSingleThreadExecutor();
     }
 
-    public void processStudentsInParallel() {
-        seedStudentsIfEmpty();
+    public boolean isRunning() {
+        return running.get();
+    }
 
+    /**
+     * Starts a batch run in the background unless one is already running.
+     *
+     * @return {@code true} if a run was started, {@code false} if one is already in progress
+     */
+    public boolean triggerAsync() {
+        if (running.get()) {
+            return false;
+        }
+        triggerExecutor.submit(this::processStudentsInParallel);
+        return true;
+    }
+
+    /**
+     * Runs one batch, unless another run is already in progress. If the latest master batch did not complete
+     * and has attempts left, it is resumed: only its unfinished sub-batches are processed again.
+     * Otherwise a new master batch is created.
+     *
+     * @return {@code true} if this call ran a batch, {@code false} if it was skipped because one was running
+     */
+    public boolean processStudentsInParallel() {
+        if (!running.compareAndSet(false, true)) {
+            log.info("batch run skipped: another run is in progress");
+            return false;
+        }
+        try {
+            seedStudentsIfEmpty();
+            Optional<MasterBatch> resumable = findResumableMaster();
+            if (resumable.isPresent()) {
+                resume(resumable.get());
+            } else {
+                startNew();
+            }
+            return true;
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private Optional<MasterBatch> findResumableMaster() {
+        return masterBatchRepository.findTopByOrderByMasterIdDesc()
+                .filter(m -> m.getStatus() != MasterBatch.Status.COMPLETE)
+                // a master whose sub-batches were never created has nothing to resume
+                .filter(m -> m.getTotalSubBatches() != null)
+                .filter(m -> {
+                    int attempts = m.getAttempts() == null ? 1 : m.getAttempts();
+                    if (attempts >= properties.maxAttempts()) {
+                        log.warn("master {} gave up after {} attempts (status {}); starting a new master",
+                                m.getMasterId(), attempts, m.getStatus());
+                        return false;
+                    }
+                    return true;
+                });
+    }
+
+    private void startNew() {
         MasterBatch master = masterBatchRepository.save(MasterBatch.builder()
                 .startTime(LocalDateTime.now())
                 .status(MasterBatch.Status.START)
+                .attempts(1)
                 .build());
         log.info("add master record in table... {} with status {}", master.getMasterId(), master.getStatus());
 
-        long processed = 0;
+        List<SubBatch> subBatches;
         try {
-            List<SubBatch> subBatches = createSubBatches(master.getMasterId());
-            log.info("batch creation done....{}", subBatches.size());
+            subBatches = createSubBatches(master.getMasterId());
+        } catch (RuntimeException e) {
+            log.error("could not create sub-batches for master {}", master.getMasterId(), e);
+            finish(master, MasterBatch.Status.INTERRUPTED, 0);
+            return;
+        }
+        log.info("batch creation done....{}", subBatches.size());
+        master.setTotalSubBatches(subBatches.size());
+        execute(master, subBatches, 0);
+    }
 
-            master.setTotalSubBatches(subBatches.size());
+    private void resume(MasterBatch master) {
+        int attempt = (master.getAttempts() == null ? 1 : master.getAttempts()) + 1;
+        List<SubBatch> unfinished = subBatchRepository.findUnfinishedByMasterId(master.getMasterId());
+        long alreadyProcessed = subBatchRepository.countCompletedStudents(master.getMasterId());
+        log.info("resuming master {} (attempt {}/{}, was {}): {} unfinished sub-batches, {} students already processed",
+                master.getMasterId(), attempt, properties.maxAttempts(), master.getStatus(),
+                unfinished.size(), alreadyProcessed);
+
+        master.setAttempts(attempt);
+        master.setEndTime(null);
+        execute(master, unfinished, alreadyProcessed);
+    }
+
+    /** Processes the given sub-batches in parallel and records the outcome on the master. */
+    private void execute(MasterBatch master, List<SubBatch> subBatches, long alreadyProcessed) {
+        long processed = alreadyProcessed;
+        MasterBatch.Status finalStatus = MasterBatch.Status.INTERRUPTED;
+        try {
             master.setStatus(MasterBatch.Status.IN_PROGRESS);
             master = masterBatchRepository.save(master);
             log.info("master update {} with status {}", master.getMasterId(), master.getStatus());
@@ -75,23 +163,25 @@ public class StudentBatchService {
                     log.error("sub-batch failed in master {}", master.getMasterId(), e.getCause());
                 }
             }
-
-            master.setStatus(anyFailed ? MasterBatch.Status.INTERRUPTED : MasterBatch.Status.COMPLETE);
-            log.info("master process completed.... {} students processed, status {}", processed, master.getStatus());
+            finalStatus = anyFailed ? MasterBatch.Status.INTERRUPTED : MasterBatch.Status.COMPLETE;
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("master {} interrupted while waiting for sub-batches", master.getMasterId());
-            master.setStatus(MasterBatch.Status.INTERRUPTED);
         } catch (RuntimeException e) {
             log.error("Error during parallel processing: ", e);
-            master.setStatus(MasterBatch.Status.INTERRUPTED);
         } finally {
-            master.setProcessedCount(processed);
-            master.setEndTime(LocalDateTime.now());
-            masterBatchRepository.save(master);
-            log.info("master process completed.... updated master {}", master.getMasterId());
+            finish(master, finalStatus, processed);
         }
+    }
+
+    private void finish(MasterBatch master, MasterBatch.Status status, long processed) {
+        master.setStatus(status);
+        master.setProcessedCount(processed);
+        master.setEndTime(LocalDateTime.now());
+        masterBatchRepository.save(master);
+        log.info("master process completed.... master {}: {} students processed, status {}",
+                master.getMasterId(), processed, status);
     }
 
     /** Fills the students table in chunks, so the whole seed set is never in memory at once. */
@@ -137,6 +227,7 @@ public class StudentBatchService {
         log.info("batch task processing.... started (sub-batch {})", subBatch.getBatchNumber());
         subBatch.setStatus(SubBatch.Status.IN_PROGRESS);
         subBatch.setStartTime(LocalDateTime.now());
+        subBatch.setEndTime(null);
         subBatchRepository.save(subBatch);
 
         try {
@@ -166,10 +257,12 @@ public class StudentBatchService {
 
     @PreDestroy
     void shutdownExecutor() throws InterruptedException {
+        triggerExecutor.shutdown();
         executor.shutdown();
         if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
             executor.shutdownNow();
         }
+        triggerExecutor.shutdownNow();
         log.info("Student batch worker pool shut down.");
     }
 }

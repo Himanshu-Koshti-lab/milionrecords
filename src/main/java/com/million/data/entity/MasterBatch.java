@@ -23,6 +23,9 @@ public class MasterBatch {
     @Enumerated(EnumType.STRING)
     private Status status;
 
+    /** How many times this batch has been run: 1 for the first run, +1 for each resume. */
+    private Integer attempts;
+
     /** Number of sub-batches created for this run. */
     private Integer totalSubBatches;
 

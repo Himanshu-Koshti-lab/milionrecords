@@ -29,8 +29,14 @@ StudentBatchScheduler (@Scheduled: first run at startup, then every 60 min; runs
         ▼
 StudentBatchService.processStudentsInParallel()
         │
+        ├─ 0. Skip if a run is already in progress (scheduler and manual trigger share one guard)
         ├─ 1. If `students` is empty → seed `batch.seed-count` students, one chunk at a time
-        ├─ 2. Insert MasterBatch (status START)
+        │
+        ├─ RESUME: latest master is not COMPLETE and has attempts left (`batch.max-attempts`)
+        │     → reuse it (attempts + 1) and process only its NOT_STARTED / IN_PROGRESS / FAILED
+        │       sub-batches; COMPLETED sub-batches are not run again
+        │
+        ├─ 2. Otherwise insert a new MasterBatch (status START, attempts 1)
         ├─ 3. Page through student IDs (keyset pagination, IDs only) → one SubBatch per
         │     `batch.chunk-size` IDs (status NOT_STARTED)
         ├─ 4. MasterBatch → IN_PROGRESS
@@ -47,7 +53,7 @@ StudentBatchService.processStudentsInParallel()
 | Table             | Entity        | Key Columns                                                                 |
 |-------------------|---------------|-----------------------------------------------------------------------------|
 | `students`        | `Student`     | `id` (assigned, not generated), `name`, `dept_name`, `age`                  |
-| `master_batches`  | `MasterBatch` | `master_id`, `start_time`, `end_time`, `status`, `total_sub_batches`, `processed_count` |
+| `master_batches`  | `MasterBatch` | `master_id`, `start_time`, `end_time`, `status`, `attempts`, `total_sub_batches`, `processed_count` |
 | `sub_batch_table` | `SubBatch`    | `id`, `batch_number`, `master_batch_id`, `status`, `start_time`, `end_time`, `student_id` (`bigint[]`) |
 
 **Status values**
@@ -67,6 +73,7 @@ Tables are created automatically (`spring.jpa.hibernate.ddl-auto: update`).
 src/main/java/com/million/data/
 ├── Application.java                     # entry point (@EnableScheduling, @ConfigurationPropertiesScan)
 ├── config/BatchProperties.java          # batch.* settings
+├── resource/DataProcessResource.java    # REST endpoints
 ├── entity/
 │   ├── Student.java                     # + generateStudents(firstId, count) test-data generator
 │   ├── MasterBatch.java
@@ -74,7 +81,7 @@ src/main/java/com/million/data/
 │   └── repository/                      # Spring Data JPA repositories
 └── service/
     ├── StudentBatchScheduler.java       # schedules the job
-    └── StudentBatchService.java         # seeding, sub-batch creation, parallel processing, status tracking
+    └── StudentBatchService.java         # seeding, sub-batch creation, resume, parallel processing, status tracking
 src/main/resources/application.yml
 src/test/java/...                        # context, integration (H2) and unit tests
 ```
@@ -116,6 +123,7 @@ Batch settings (`application.yml`, all can be overridden with `--batch.xxx=...`)
 | `batch.chunk-size`               | `2000`   | Students per sub-batch                     |
 | `batch.threads`                  | `5`      | Parallel worker threads                    |
 | `batch.work-delay-ms`            | `10`     | Simulated work per student                 |
+| `batch.max-attempts`             | `3`      | Runs of a failed master (first + resumes) before a new master is started |
 | `batch.scheduler.enabled`        | `true`   | Turn the scheduled job on or off           |
 | `batch.scheduler.initial-delay`  | `PT0S`   | Delay before the first run                 |
 | `batch.scheduler.fixed-rate`     | `PT60M`  | Interval between runs                      |
@@ -129,7 +137,27 @@ DB_PASSWORD=secret java -jar target/millionRecord-0.0.1-SNAPSHOT.jar
 
 or simply `./mvnw spring-boot:run`.
 
-### 4. Actuator endpoints
+### 4. REST endpoints
+
+| Endpoint | Response |
+|----------|----------|
+| `POST /trigger-scheduler` | Starts a run in the background. **202** `{"message":"Batch processing triggered manually."}`, or **409** if a run is already in progress |
+| `GET /getMasterTable` | All master batches, newest first |
+| `GET /fetch-subBatchData[?masterId=N]` | Sub-batches of master `N` (default: the latest master). Student IDs are left out; `studentCount` is returned instead |
+| `GET /getStudentById?id=N` | One student, or **404** |
+
+```bash
+curl -X POST localhost:8080/trigger-scheduler
+curl localhost:8080/getMasterTable
+# [{"masterId":1,"startTime":"2026-11-29T11:17:16.088","endTime":"2026-11-29T11:17:48.357","status":"COMPLETE",
+#   "attempts":2,"totalSubBatches":5,"processedCount":10000}]
+curl 'localhost:8080/fetch-subBatchData?masterId=1'
+# [{"id":1,"batchNumber":1,"status":"COMPLETED","startTime":"...","endTime":"...","masterBatch_id":1,"studentCount":2000}, ...]
+curl 'localhost:8080/getStudentById?id=42'
+# {"id":42,"name":"Rohan 9117","deptName":"Electronics","age":26}
+```
+
+### 5. Actuator endpoints
 
 | Endpoint                                    | Purpose                  |
 |---------------------------------------------|--------------------------|
@@ -187,6 +215,29 @@ INFO  [main] com.million.data.Application    : Started Application in 3.199 seco
 - Seeding 10,000 students takes ~0.46 s, because the inserts are batched and there is no `SELECT` per row.
 - If a sub-batch fails, you will see `sub-batch failed in master N` with the stack trace,
   and the master ends as `INTERRUPTED`.
+
+### Resuming after a crash
+
+This run was killed with `kill -9` while sub-batches 1–2 were `IN_PROGRESS` and 3–5 were `NOT_STARTED`.
+On restart, the same master is resumed instead of a new one being created:
+
+```log
+11:17:27.682 INFO [   scheduling-1] c.m.data.service.StudentBatchScheduler : Running scheduled student batch processing...
+11:17:27.823 INFO [   scheduling-1] c.m.data.service.StudentBatchService   : resuming master 1 (attempt 2/3, was IN_PROGRESS): 5 unfinished sub-batches, 0 students already processed
+11:17:27.860 INFO [   scheduling-1] c.m.data.service.StudentBatchService   : master update 1 with status IN_PROGRESS
+11:17:27.861 INFO [pool-2-thread-1] c.m.data.service.StudentBatchService   : batch task processing.... started (sub-batch 1)
+   ...
+11:17:48.291 INFO [pool-2-thread-1] c.m.data.service.StudentBatchService   : batch task processing.... completed (sub-batch 1)
+11:17:48.366 INFO [   scheduling-1] c.m.data.service.StudentBatchService   : master process completed.... master 1: 10000 students processed, status COMPLETE
+```
+
+Other messages you may see:
+
+| Log line | Meaning |
+|----------|---------|
+| `batch run skipped: another run is in progress` | The scheduler or `/trigger-scheduler` fired while a run was active |
+| `master N gave up after 3 attempts (status INTERRUPTED); starting a new master` | `batch.max-attempts` was reached. The old master is left as it is. |
+| `sub-batch failed in master N` + stack trace | A sub-batch failed. It is marked `FAILED`, the master ends `INTERRUPTED`, and the next run resumes it. |
 
 ### Shutdown
 
@@ -248,7 +299,7 @@ A review of the first version found these problems. All of them are now fixed:
 | Branch     | Description |
 |------------|-------------|
 | `master`   | Current baseline described in this README. |
-| `subbatch` | Work in progress: splits the service into methods, retries failed master batches and their failed sub-batches, and adds REST endpoints in `DataProcessResource` (`POST /trigger-scheduler`, `GET /getMasterTable`, `GET /fetch-subBatchData`, `GET /getStudentById?id=`). Still uses `application.properties` instead of `application.yml`. |
+| `subbatch` | Earlier experiment. Its retry of failed batches and its REST endpoints are now on `master` (see the change log). Not meant to be merged. |
 
 ---
 
@@ -258,7 +309,8 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | Fix known issues: sub-batch status tracking, scheduler, executor shutdown, paging, batched inserts, config via env vars, H2 tests, unused code removed |
+| 2026-11-29 | _this PR_ | Resume failed/crashed master batches (`batch.max-attempts`), single-run guard, REST endpoints ported from `subbatch` |
+| 2026-11-29 | `eae75e2` | Fix known issues: sub-batch status tracking, scheduler, executor shutdown, paging, batched inserts, config via env vars, H2 tests, unused code removed |
 | 2026-11-29 | `4ae7183` | README: setup, run logs, review notes, change log |
 | 2025-08-23 | `6b9f8f1` | README: setup section updated |
 | 2025-08-05 | `7054038` | README added |

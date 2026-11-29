@@ -15,8 +15,12 @@
   };
   const statusOf = s => STATUS[s] || { kind: 'pending', icon: '?', label: s || 'Unknown' };
 
+  const COUNT_KEY = 'millionRecords.studentCount';
+
   const state = {
     selectedId: null,   // null = follow the latest run
+    defaultCount: 100000,
+    maxCount: 2000000,
     masters: [],
     subs: [],
     running: false,
@@ -132,8 +136,11 @@
     }
     const latest = master.masterId === state.masters[0].masterId;
     $('master-title').textContent = `Run #${master.masterId}`;
-    $('master-subtitle').textContent =
-      `Started ${fmtDateTime(parseTime(master.startTime))} · ${latest ? (state.selectedId == null ? 'following the latest run' : 'latest run') : 'past run'}`;
+    $('master-subtitle').textContent = [
+      `Started ${fmtDateTime(parseTime(master.startTime))}`,
+      master.requestedCount != null && `${nf.format(master.requestedCount)} students requested`,
+      latest ? (state.selectedId == null ? 'following the latest run' : 'latest run') : 'past run',
+    ].filter(Boolean).join(' · ');
     statusEl.replaceWith(Object.assign(chip(master.status), { id: 'master-status' }));
   }
 
@@ -206,7 +213,12 @@
     const box = $('timeline');
     const rows = state.subs;
     const width = Math.max(box.clientWidth, 320);
-    const ROW = 18, BAR = 10, TOP = 22, LEFT = 44, RIGHT = 12;
+    // Up to 60 sub-batches get labelled 18 px rows (scrolling if needed). More than that, e.g. 1,000 at
+    // 2M students, are squeezed into one screenful: an unlabelled waterfall that shows the whole run at once.
+    const labelled = rows.length <= 60;
+    const ROW = labelled ? 18 : 300 / rows.length;
+    const BAR = labelled ? 10 : Math.max(ROW * 0.8, 0.75);
+    const TOP = 22, LEFT = labelled ? 44 : 12, RIGHT = 12;
     const svg = svgEl('svg', { width, height: Math.max(TOP + rows.length * ROW + 8, 60), role: 'img',
       'aria-label': 'Timeline of sub-batch start and end times' });
 
@@ -239,15 +251,17 @@
 
     rows.forEach((s, i) => {
       const y = TOP + i * ROW;
-      const lbl = svgEl('text', { x: LEFT - 8, y: y + ROW / 2 + 4, 'text-anchor': 'end', class: 'row-label' });
-      lbl.textContent = `#${s.batchNumber}`;
-      svg.append(lbl);
+      if (labelled) {
+        const lbl = svgEl('text', { x: LEFT - 8, y: y + ROW / 2 + 4, 'text-anchor': 'end', class: 'row-label' });
+        lbl.textContent = `#${s.batchNumber}`;
+        svg.append(lbl);
+      }
       const start = parseTime(s.startTime);
       if (start) {
         const end = parseTime(s.endTime) || now;
         const x1 = x(+start), x2 = Math.max(x(+end), x1 + 4);
         const color = `var(--st-${statusOf(s.status).kind})`;
-        svg.append(svgEl('rect', { x: x1, y: y + (ROW - BAR) / 2, width: x2 - x1, height: BAR, rx: 4, fill: color }));
+        svg.append(svgEl('rect', { x: x1, y: y + (ROW - BAR) / 2, width: x2 - x1, height: BAR, rx: Math.min(4, BAR / 2), fill: color }));
       }
       // full-row hit target, larger than the mark
       const hit = svgEl('rect', { x: 0, y, width, height: ROW, class: 'hit' });
@@ -287,7 +301,8 @@
         el('td', { text: `#${m.masterId}${i === 0 ? ' (latest)' : ''}` }),
         el('td', {}, chip(m.status)),
         el('td', { class: 'num', text: String(m.attempts ?? 1) }),
-        el('td', { class: 'num', text: m.processedCount != null ? nf.format(m.processedCount) : '–' }),
+        el('td', { class: 'num', text: (m.processedCount != null ? nf.format(m.processedCount) : '–')
+          + (m.requestedCount != null ? ` / ${nf.format(m.requestedCount)}` : '') }),
         el('td', { text: fmtDateTime(start) }),
         el('td', { class: 'num', text: fmtDuration(spanMs(start, end)) }));
       const select = () => {
@@ -342,10 +357,51 @@
     toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
   }
 
-  $('trigger').addEventListener('click', async () => {
+  // ---------------------------------------------------------------- student count
+  const countInput = $('student-count');
+
+  /** The count typed in the field, or null if it is not a whole number between 1 and the server's maximum. */
+  function readCount() {
+    const raw = countInput.value.trim();
+    const n = Number(raw);
+    return raw !== '' && Number.isInteger(n) && n >= 1 && n <= state.maxCount ? n : null;
+  }
+
+  function validateCount() {
+    const ok = readCount() != null;
+    countInput.setAttribute('aria-invalid', String(!ok));
+    $('count-hint').textContent = ok ? `max ${nf.format(state.maxCount)}` : `1 to ${nf.format(state.maxCount)}`;
+    return ok;
+  }
+
+  async function loadSettings() {
+    try {
+      const s = await getJson('batch-settings');
+      state.defaultCount = s.defaultStudentCount;
+      state.maxCount = s.maxStudentCount;
+    } catch (e) {
+      console.error(e); // keep the built-in defaults
+    }
+    countInput.max = String(state.maxCount);
+    const saved = Number(localStorage.getItem(COUNT_KEY));
+    countInput.value = String(Number.isInteger(saved) && saved >= 1 && saved <= state.maxCount ? saved : state.defaultCount);
+    validateCount();
+  }
+
+  countInput.addEventListener('input', validateCount);
+
+  $('run-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const count = readCount();
+    if (!validateCount()) {
+      toast(`Enter a whole number of students from 1 to ${nf.format(state.maxCount)}.`);
+      countInput.focus();
+      return;
+    }
+    localStorage.setItem(COUNT_KEY, String(count));
     $('trigger').disabled = true;
     try {
-      const r = await fetch('trigger-scheduler', { method: 'POST' });
+      const r = await fetch(`trigger-scheduler?count=${count}`, { method: 'POST' });
       const body = await r.json().catch(() => ({}));
       toast(body.message || (r.ok ? 'Batch triggered.' : `Could not trigger (HTTP ${r.status})`));
       state.selectedId = null;
@@ -358,5 +414,5 @@
   $('auto-refresh').addEventListener('change', () => { refresh(); schedule(); });
   window.addEventListener('resize', () => renderTimeline(selectedMaster()));
 
-  refresh().then(schedule);
+  loadSettings().then(refresh).then(schedule);
 })();

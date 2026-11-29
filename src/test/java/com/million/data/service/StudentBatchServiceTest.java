@@ -27,7 +27,7 @@ class StudentBatchServiceTest {
     private final SubBatchRepository subBatchRepository = mock(SubBatchRepository.class);
     private final StudentBatchService service = new StudentBatchService(
             studentRepository, mock(MasterBatchRepository.class), subBatchRepository,
-            new BatchProperties(10, 5, 1, 1, 3));
+            new BatchProperties(10, 100, 5, 1, 1, 3));
 
     @AfterEach
     void cleanUp() throws InterruptedException {
@@ -58,6 +58,15 @@ class StudentBatchServiceTest {
         assertThat(service.processSubBatch(subBatch)).isEqualTo(3);
         assertThat(subBatch.getStatus()).isEqualTo(SubBatch.Status.COMPLETED);
         verify(studentRepository).markProcessed(org.mockito.ArgumentMatchers.eq(ids), any()); // one bulk call per chunk
+    }
+
+    @Test
+    void countOutsideOneToMaxIsRejectedBeforeAnythingRuns() {
+        assertThatThrownBy(() -> service.processStudentsInParallel(0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.processStudentsInParallel(101)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.triggerAsync(101)).isInstanceOf(IllegalArgumentException.class);
+        verify(studentRepository, never()).count();
+        assertThat(service.isRunning()).isFalse();
     }
 
     @Test

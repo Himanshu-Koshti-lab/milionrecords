@@ -30,18 +30,21 @@ A built-in **monitoring UI** at `http://localhost:8080/` shows runs as they happ
 StudentBatchScheduler (@Scheduled: first run at startup, then every 60 min; runs never overlap)
         │
         ▼
-StudentBatchService.processStudentsInParallel()
+StudentBatchService.processStudentsInParallel(count)
+        │   count = `batch.student-count` (100,000) for scheduled runs, or what the UI / `?count=` asks for
         │
-        ├─ 0. Skip if a run is already in progress (scheduler and manual trigger share one guard)
-        ├─ 1. If `students` is empty → seed `batch.seed-count` students, one chunk at a time
+        ├─ 0. Reject a count outside 1..`batch.max-student-count` (2,000,000); skip if a run is
+        │     already in progress (scheduler and manual trigger share one guard)
+        ├─ 1. If fewer than `count` students exist → generate the missing ones after the highest
+        │     ID, one chunk at a time
         │
-        ├─ RESUME: latest master is not COMPLETE and has attempts left (`batch.max-attempts`)
-        │     → reuse it (attempts + 1) and process only its NOT_STARTED / IN_PROGRESS / FAILED
-        │       sub-batches; COMPLETED sub-batches are not run again
+        ├─ RESUME: latest master is not COMPLETE, has attempts left (`batch.max-attempts`) and was
+        │     for the same count → reuse it (attempts + 1) and process only its NOT_STARTED /
+        │     IN_PROGRESS / FAILED sub-batches; COMPLETED sub-batches are not run again
         │
-        ├─ 2. Otherwise insert a new MasterBatch (status START, attempts 1)
-        ├─ 3. Page through student IDs (keyset pagination, IDs only) → one SubBatch per
-        │     `batch.chunk-size` IDs (status NOT_STARTED)
+        ├─ 2. Otherwise insert a new MasterBatch (status START, attempts 1, requestedCount = count)
+        ├─ 3. Page through the first `count` student IDs (keyset pagination, IDs only) → one
+        │     SubBatch per `batch.chunk-size` IDs (status NOT_STARTED)
         ├─ 4. MasterBatch → IN_PROGRESS
         ├─ 5. Submit each SubBatch to a pool of `batch.threads` workers (processSubBatch)
         │        ├─ SubBatch → IN_PROGRESS + startTime
@@ -125,7 +128,8 @@ Batch settings (`application.yml`, all can be overridden with `--batch.xxx=...`)
 
 | Property                         | Default  | Meaning                                    |
 |----------------------------------|----------|--------------------------------------------|
-| `batch.seed-count`               | `10000`  | Students generated when the table is empty |
+| `batch.student-count`            | `100000` | Students per run when no count is given (scheduled runs, and the UI's default). Missing students are generated |
+| `batch.max-student-count`        | `2000000`| Largest count a run may ask for            |
 | `batch.chunk-size`               | `2000`   | Students per sub-batch                     |
 | `batch.threads`                  | `5`      | Parallel worker threads                    |
 | `batch.work-delay-ms`            | `2`      | Simulated work per student                 |
@@ -148,16 +152,17 @@ or simply `./mvnw spring-boot:run`.
 | Endpoint | Response |
 |----------|----------|
 | `GET /batch-status` | `{"running": true \| false}` |
-| `POST /trigger-scheduler` | Starts a run in the background. **202** `{"message":"Batch processing triggered manually."}`, or **409** if a run is already in progress |
+| `GET /batch-settings` | `{"defaultStudentCount": 100000, "maxStudentCount": 2000000}` |
+| `POST /trigger-scheduler[?count=N]` | Starts a run over the first `N` students (default `batch.student-count`) in the background. **202** `{"message":"Batch processing triggered for 100,000 students."}`, **400** if `N` is not 1 to `batch.max-student-count`, or **409** if a run is already in progress |
 | `GET /getMasterTable` | All master batches, newest first |
 | `GET /fetch-subBatchData[?masterId=N]` | Sub-batches of master `N` (default: the latest master). Student IDs are left out; `studentCount` is returned instead |
 | `GET /getStudentById?id=N` | One student, or **404** |
 
 ```bash
-curl -X POST localhost:8080/trigger-scheduler
+curl -X POST 'localhost:8080/trigger-scheduler?count=250000'
 curl localhost:8080/getMasterTable
 # [{"masterId":1,"startTime":"2026-11-29T11:17:16.088","endTime":"2026-11-29T11:17:48.357","status":"COMPLETE",
-#   "attempts":2,"totalSubBatches":5,"processedCount":10000}]
+#   "attempts":2,"requestedCount":10000,"totalSubBatches":5,"processedCount":10000}]
 curl 'localhost:8080/fetch-subBatchData?masterId=1'
 # [{"id":1,"batchNumber":1,"status":"COMPLETED","startTime":"...","endTime":"...","masterBatch_id":1,"studentCount":2000}, ...]
 curl 'localhost:8080/getStudentById?id=42'
@@ -171,10 +176,10 @@ and it refreshes every 2 s.
 
 | Part | Shows |
 |------|-------|
-| Top bar | Whether a run is in progress, an auto-refresh switch, and **Run batch now** (calls `POST /trigger-scheduler`; disabled while a run is active) |
+| Top bar | Whether a run is in progress, an auto-refresh switch, a **Students** field (1 to 2,000,000, default 100,000, remembered in the browser) and **Run batch now** (calls `POST /trigger-scheduler?count=N`; disabled while a run is active) |
 | Tiles | Students processed, sub-batches done (with running/failed/waiting counts), duration, and attempt number (attempt > 1 means the run was resumed) |
 | Progress | Overall % of students, and one cell per sub-batch colored by status. Hover a cell for its details. Above 120 sub-batches the cells switch to a compact grid. |
-| Sub-batch timeline | When each sub-batch started and ended. Bars that overlap ran in parallel. |
+| Sub-batch timeline | When each sub-batch started and ended. Bars that overlap ran in parallel. Above 60 sub-batches the rows shrink, without labels, so the whole run fits in one view. |
 | Sub-batches / Run history | Tables of the selected run's sub-batches and of all runs. Click a past run to inspect it; click the latest one to follow live runs again. |
 
 Statuses always appear as icon + label (✓ Completed, spinner In progress, ○ Waiting, ✕ Failed), never as color alone.
@@ -339,7 +344,8 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _next_ | Version bumped to `1.0.2-SNAPSHOT` for development after the v1.0.1 release |
+| 2026-11-29 | _this PR_ | Student count per run chosen in the UI or with `?count=` (1 to 2M, default 100K); missing students are generated; `batch.seed-count` replaced by `batch.student-count` / `batch.max-student-count`; sub-batch endpoint no longer loads student IDs; dense timeline for many sub-batches |
+| 2026-11-29 | `8bea864` | Version bumped to `1.0.2-SNAPSHOT` for development after the v1.0.1 release |
 | 2026-11-29 | **v1.0.1** | Release: `students.processed_at` set with one bulk UPDATE per sub-batch; default `batch.work-delay-ms` 10 → 2 |
 | 2026-11-29 | `9c51782` | Version bumped to `1.0.1-SNAPSHOT` for development after the v1.0.0 release |
 | 2026-11-29 | **v1.0.0** | Release: monitoring UI at `/`, `GET /batch-status` (#3) |

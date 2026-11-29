@@ -17,7 +17,17 @@
       <span class="dot" aria-hidden="true"></span><span class="label">Connecting…</span>
     </span>
     <label class="toggle"><input type="checkbox" id="auto-refresh" checked> Auto-refresh</label>
-    <button id="trigger" class="btn-primary" type="button">Run batch now</button>
+    <form id="run-form" class="run-form" novalidate>
+      <label for="student-count">Students</label>
+      <input id="student-count" name="count" type="number" inputmode="numeric" min="1" max="2000000" step="1"
+             value="100000" list="count-presets" required aria-describedby="count-hint">
+      <datalist id="count-presets">
+        <option value="10000"></option><option value="100000"></option><option value="500000"></option>
+        <option value="1000000"></option><option value="2000000"></option>
+      </datalist>
+      <span id="count-hint" class="count-hint">max 2,000,000</span>
+      <button id="trigger" class="btn-primary" type="submit">Run batch now</button>
+    </form>
   </div>
 </header>
 

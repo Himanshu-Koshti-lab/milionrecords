@@ -344,6 +344,7 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
+| 2026-11-29 | _this PR_ | `CLAUDE.md` added: context, conventions and release process for Claude Code sessions |
 | 2026-11-29 | _next_ | Version bumped to `1.1.1-SNAPSHOT` for development after the v1.1.0 release |
 | 2026-11-29 | **v1.1.0** | Release (#7): student count per run chosen in the UI or with `?count=` (1 to 2M, default 100K); missing students are generated; `batch.seed-count` replaced by `batch.student-count` / `batch.max-student-count`; sub-batch endpoint no longer loads student IDs; dense timeline for many sub-batches |
 | 2026-11-29 | `8bea864` | Version bumped to `1.0.2-SNAPSHOT` for development after the v1.0.1 release |

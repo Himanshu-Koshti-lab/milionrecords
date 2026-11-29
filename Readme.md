@@ -137,7 +137,7 @@ Batch settings (`application.yml`, all can be overridden with `--batch.xxx=...`)
 
 ```bash
 ./mvnw clean package          # runs the tests (H2, no database needed)
-DB_PASSWORD=secret java -jar target/millionRecord-0.0.1-SNAPSHOT.jar
+DB_PASSWORD=secret java -jar target/millionRecord-*.jar
 ```
 
 or simply `./mvnw spring-boot:run`.
@@ -338,7 +338,8 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | Monitoring UI at `/`, `GET /batch-status` |
+| 2026-11-29 | _this PR_ | Version bumped to `1.0.1-SNAPSHOT` for development after the v1.0.0 release |
+| 2026-11-29 | **v1.0.0** | Release: monitoring UI at `/`, `GET /batch-status` (#3) |
 | 2026-11-29 | `8b73a86` | Resume failed/crashed master batches (`batch.max-attempts`), single-run guard, REST endpoints ported from `subbatch` |
 | 2026-11-29 | `eae75e2` | Fix known issues: sub-batch status tracking, scheduler, executor shutdown, paging, batched inserts, config via env vars, H2 tests, unused code removed |
 | 2026-11-29 | `4ae7183` | README: setup, run logs, review notes, change log |

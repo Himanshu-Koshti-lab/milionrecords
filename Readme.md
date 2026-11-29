@@ -207,6 +207,10 @@ The screenshots come from a real run with `--batch.chunk-size=1000 --batch.threa
 **Two halves at 1920 px:** run #2 on the left; on the right the run panel set to 20 virtual threads (with the warning that only 10 database connections exist), the run history and the sub-batches.
 
 ![Threads field, virtual threads and a run on 20 virtual threads](docs/screenshots/dashboard-virtual-threads.png)
+
+**Stacked on a laptop (1366 px):** the run first, then the run panel and the tables at full width.
+
+![Dashboard stacked at 1366 px](docs/screenshots/dashboard-laptop.png)
 Run #1 in the history was killed mid-run and then resumed, which is why it shows 2 attempts.
 
 ### 6. Actuator endpoints

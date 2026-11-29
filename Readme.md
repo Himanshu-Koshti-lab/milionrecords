@@ -46,6 +46,7 @@ StudentBatchService.processStudentsInParallel()
         ├─ 5. Submit each SubBatch to a pool of `batch.threads` workers (processSubBatch)
         │        ├─ SubBatch → IN_PROGRESS + startTime
         │        ├─ simulated work: `batch.work-delay-ms` per student
+        │        ├─ ONE bulk UPDATE students SET processed_at = now WHERE id IN (chunk)
         │        └─ SubBatch → COMPLETED (or FAILED) + endTime
         └─ 6. MasterBatch → COMPLETE (INTERRUPTED if any sub-batch failed),
               processedCount + endTime
@@ -55,7 +56,7 @@ StudentBatchService.processStudentsInParallel()
 
 | Table             | Entity        | Key Columns                                                                 |
 |-------------------|---------------|-----------------------------------------------------------------------------|
-| `students`        | `Student`     | `id` (assigned, not generated), `name`, `dept_name`, `age`                  |
+| `students`        | `Student`     | `id` (assigned, not generated), `name`, `dept_name`, `age`, `processed_at` (last time a batch processed the student) |
 | `master_batches`  | `MasterBatch` | `master_id`, `start_time`, `end_time`, `status`, `attempts`, `total_sub_batches`, `processed_count` |
 | `sub_batch_table` | `SubBatch`    | `id`, `batch_number`, `master_batch_id`, `status`, `start_time`, `end_time`, `student_id` (`bigint[]`) |
 
@@ -127,7 +128,7 @@ Batch settings (`application.yml`, all can be overridden with `--batch.xxx=...`)
 | `batch.seed-count`               | `10000`  | Students generated when the table is empty |
 | `batch.chunk-size`               | `2000`   | Students per sub-batch                     |
 | `batch.threads`                  | `5`      | Parallel worker threads                    |
-| `batch.work-delay-ms`            | `10`     | Simulated work per student                 |
+| `batch.work-delay-ms`            | `2`      | Simulated work per student                 |
 | `batch.max-attempts`             | `3`      | Runs of a failed master (first + resumes) before a new master is started |
 | `batch.scheduler.enabled`        | `true`   | Turn the scheduled job on or off           |
 | `batch.scheduler.initial-delay`  | `PT0S`   | Delay before the first run                 |
@@ -295,7 +296,7 @@ Queries to check a run:
 ```sql
 SELECT master_id, status, start_time, end_time, total_sub_batches, processed_count FROM master_batches;
 SELECT id, batch_number, status, start_time, end_time, cardinality(student_id) AS ids, master_batch_id FROM sub_batch_table;
-SELECT count(*) FROM students;
+SELECT count(*) AS students, count(processed_at) AS stamped, max(processed_at) AS last_processed FROM students;
 ```
 
 ---
@@ -338,7 +339,8 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | Version bumped to `1.0.1-SNAPSHOT` for development after the v1.0.0 release |
+| 2026-11-29 | _this PR_ | `students.processed_at` set with one bulk UPDATE per sub-batch; default `batch.work-delay-ms` 10 → 2 |
+| 2026-11-29 | `9c51782` | Version bumped to `1.0.1-SNAPSHOT` for development after the v1.0.0 release |
 | 2026-11-29 | **v1.0.0** | Release: monitoring UI at `/`, `GET /batch-status` (#3) |
 | 2026-11-29 | `8b73a86` | Resume failed/crashed master batches (`batch.max-attempts`), single-run guard, REST endpoints ported from `subbatch` |
 | 2026-11-29 | `eae75e2` | Fix known issues: sub-batch status tracking, scheduler, executor shutdown, paging, batched inserts, config via env vars, H2 tests, unused code removed |

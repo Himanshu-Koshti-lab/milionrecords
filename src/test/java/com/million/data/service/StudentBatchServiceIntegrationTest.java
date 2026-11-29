@@ -68,6 +68,11 @@ class StudentBatchServiceIntegrationTest {
         });
         assertThat(subBatches.stream().mapToInt(sb -> sb.getStudentIds().size()).sum()).isEqualTo(1050);
         assertThat(subBatches.stream().flatMap(sb -> sb.getStudentIds().stream()).distinct().count()).isEqualTo(1050);
+
+        // every student was stamped by the per-chunk bulk update, within the run's time window
+        assertThat(studentRepository.countByProcessedAtIsNull()).isZero();
+        assertThat(studentRepository.findAll()).allSatisfy(s ->
+                assertThat(s.getProcessedAt()).isBetween(master.getStartTime(), master.getEndTime()));
     }
 
     @Test

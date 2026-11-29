@@ -51,6 +51,15 @@ h3 { font-size: 14px; }
 .brand { display: flex; align-items: baseline; gap: 10px; }
 .subtitle { color: var(--ink-2); font-size: 13px; }
 .topbar-actions { display: flex; align-items: center; gap: 16px; }
+.run-form { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--ink-2); }
+.run-form input {
+  font: inherit; font-variant-numeric: tabular-nums; color: var(--ink); background: var(--surface);
+  width: 9.5em; padding: 6px 8px; border: 1px solid var(--axis); border-radius: 8px; text-align: right;
+}
+.run-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.run-form input[aria-invalid="true"] { border-color: var(--st-critical); }
+.count-hint { font-size: 12px; min-width: 9em; }
+.run-form input[aria-invalid="true"] ~ .count-hint { color: var(--st-critical); }
 .toggle { color: var(--ink-2); font-size: 13px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
 
 .run-indicator { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }

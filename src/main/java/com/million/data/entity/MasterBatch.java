@@ -26,6 +26,9 @@ public class MasterBatch {
     /** How many times this batch has been run: 1 for the first run, +1 for each resume. */
     private Integer attempts;
 
+    /** How many students this run was asked to process. Null for runs made before the count could be chosen. */
+    private Integer requestedCount;
+
     /** Number of sub-batches created for this run. */
     private Integer totalSubBatches;
 

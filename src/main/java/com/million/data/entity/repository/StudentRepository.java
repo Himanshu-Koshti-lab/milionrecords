@@ -34,4 +34,8 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
     int markProcessed(@Param("ids") List<Long> ids, @Param("processedAt") LocalDateTime processedAt);
 
     long countByProcessedAtIsNull();
+
+    /** Highest student ID, or 0 if the table is empty. New students are generated after it. */
+    @Query("select coalesce(max(s.id), 0) from Student s")
+    long findMaxId();
 }

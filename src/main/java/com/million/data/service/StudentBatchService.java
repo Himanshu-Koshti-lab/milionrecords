@@ -51,38 +51,61 @@ public class StudentBatchService {
         return running.get();
     }
 
-    /**
-     * Starts a batch run in the background unless one is already running.
-     *
-     * @return {@code true} if a run was started, {@code false} if one is already in progress
-     */
+    public int defaultStudentCount() {
+        return properties.studentCount();
+    }
+
+    public int maxStudentCount() {
+        return properties.maxStudentCount();
+    }
+
+    /** Starts a background run over the default number of students. See {@link #triggerAsync(int)}. */
     public boolean triggerAsync() {
-        if (running.get()) {
-            return false;
-        }
-        triggerExecutor.submit(this::processStudentsInParallel);
-        return true;
+        return triggerAsync(properties.studentCount());
     }
 
     /**
-     * Runs one batch, unless another run is already in progress. If the latest master batch did not complete
-     * and has attempts left, it is resumed: only its unfinished sub-batches are processed again.
+     * Starts a batch run over {@code studentCount} students in the background, unless one is already running.
+     *
+     * @return {@code true} if a run was started, {@code false} if one is already in progress
+     * @throws IllegalArgumentException if the count is not between 1 and {@code batch.max-student-count}
+     */
+    public boolean triggerAsync(int studentCount) {
+        validateCount(studentCount);
+        if (running.get()) {
+            return false;
+        }
+        triggerExecutor.submit(() -> processStudentsInParallel(studentCount));
+        return true;
+    }
+
+    /** Runs one batch over the default number of students. See {@link #processStudentsInParallel(int)}. */
+    public boolean processStudentsInParallel() {
+        return processStudentsInParallel(properties.studentCount());
+    }
+
+    /**
+     * Runs one batch over the first {@code studentCount} students (by ID), unless another run is already in
+     * progress. Missing students are generated first. If the latest master batch did not complete, has attempts
+     * left and asked for the same count, it is resumed: only its unfinished sub-batches are processed again.
      * Otherwise a new master batch is created.
      *
      * @return {@code true} if this call ran a batch, {@code false} if it was skipped because one was running
+     * @throws IllegalArgumentException if the count is not between 1 and {@code batch.max-student-count}
      */
-    public boolean processStudentsInParallel() {
+    public boolean processStudentsInParallel(int studentCount) {
+        validateCount(studentCount);
         if (!running.compareAndSet(false, true)) {
             log.info("batch run skipped: another run is in progress");
             return false;
         }
         try {
-            seedStudentsIfEmpty();
-            Optional<MasterBatch> resumable = findResumableMaster();
+            ensureStudents(studentCount);
+            Optional<MasterBatch> resumable = findResumableMaster(studentCount);
             if (resumable.isPresent()) {
                 resume(resumable.get());
             } else {
-                startNew();
+                startNew(studentCount);
             }
             return true;
         } finally {
@@ -90,11 +113,26 @@ public class StudentBatchService {
         }
     }
 
-    private Optional<MasterBatch> findResumableMaster() {
+    private void validateCount(int studentCount) {
+        if (studentCount < 1 || studentCount > properties.maxStudentCount()) {
+            throw new IllegalArgumentException("Student count must be between 1 and "
+                    + properties.maxStudentCount() + ", was " + studentCount + ".");
+        }
+    }
+
+    private Optional<MasterBatch> findResumableMaster(int studentCount) {
         return masterBatchRepository.findTopByOrderByMasterIdDesc()
                 .filter(m -> m.getStatus() != MasterBatch.Status.COMPLETE)
                 // a master whose sub-batches were never created has nothing to resume
                 .filter(m -> m.getTotalSubBatches() != null)
+                .filter(m -> {
+                    if (m.getRequestedCount() != null && m.getRequestedCount() != studentCount) {
+                        log.info("master {} (status {}) was for {} students, this run is for {}; starting a new master",
+                                m.getMasterId(), m.getStatus(), m.getRequestedCount(), studentCount);
+                        return false;
+                    }
+                    return true;
+                })
                 .filter(m -> {
                     int attempts = m.getAttempts() == null ? 1 : m.getAttempts();
                     if (attempts >= properties.maxAttempts()) {
@@ -106,17 +144,19 @@ public class StudentBatchService {
                 });
     }
 
-    private void startNew() {
+    private void startNew(int studentCount) {
         MasterBatch master = masterBatchRepository.save(MasterBatch.builder()
                 .startTime(LocalDateTime.now())
                 .status(MasterBatch.Status.START)
                 .attempts(1)
+                .requestedCount(studentCount)
                 .build());
-        log.info("add master record in table... {} with status {}", master.getMasterId(), master.getStatus());
+        log.info("add master record in table... {} with status {} for {} students",
+                master.getMasterId(), master.getStatus(), studentCount);
 
         List<SubBatch> subBatches;
         try {
-            subBatches = createSubBatches(master.getMasterId());
+            subBatches = createSubBatches(master.getMasterId(), studentCount);
         } catch (RuntimeException e) {
             log.error("could not create sub-batches for master {}", master.getMasterId(), e);
             finish(master, MasterBatch.Status.INTERRUPTED, 0);
@@ -184,33 +224,41 @@ public class StudentBatchService {
                 master.getMasterId(), processed, status);
     }
 
-    /** Fills the students table in chunks, so the whole seed set is never in memory at once. */
-    private void seedStudentsIfEmpty() {
-        if (studentRepository.count() > 0) {
+    /**
+     * Makes sure at least {@code studentCount} students exist, generating the missing ones after the highest
+     * existing ID. Inserts one chunk at a time, so the new students are never all in memory at once.
+     */
+    private void ensureStudents(int studentCount) {
+        long existing = studentRepository.count();
+        if (existing >= studentCount) {
             return;
         }
-        int total = properties.seedCount();
+        int missing = (int) (studentCount - existing);
+        long nextId = studentRepository.findMaxId() + 1;
         int chunk = properties.chunkSize();
-        for (int start = 0; start < total; start += chunk) {
-            int size = Math.min(chunk, total - start);
-            studentRepository.saveAll(Student.generateStudents(start + 1L, size));
+        log.info("generating {} students ({} exist, run needs {})", missing, existing, studentCount);
+        for (int done = 0; done < missing; done += chunk) {
+            int size = Math.min(chunk, missing - done);
+            studentRepository.saveAll(Student.generateStudents(nextId + done, size));
         }
-        log.info("seeded {} students", total);
+        log.info("seeded {} students", missing);
     }
 
     /**
-     * Pages through student IDs with keyset pagination and stores one sub-batch per page.
-     * Only IDs are loaded, never whole student rows.
+     * Pages through the first {@code studentCount} student IDs with keyset pagination and stores one sub-batch
+     * per page. Only IDs are loaded, never whole student rows.
      */
-    private List<SubBatch> createSubBatches(Long masterId) {
+    private List<SubBatch> createSubBatches(Long masterId, int studentCount) {
         List<SubBatch> subBatches = new ArrayList<>();
         long lastId = Long.MIN_VALUE;
         int batchNumber = 0;
-        while (true) {
-            List<Long> ids = studentRepository.findIdsAfter(lastId, Limit.of(properties.chunkSize()));
+        int remaining = studentCount;
+        while (remaining > 0) {
+            List<Long> ids = studentRepository.findIdsAfter(lastId, Limit.of(Math.min(properties.chunkSize(), remaining)));
             if (ids.isEmpty()) {
                 break;
             }
+            remaining -= ids.size();
             subBatches.add(SubBatch.builder()
                     .batchNumber(++batchNumber)
                     .studentIds(ids)

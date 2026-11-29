@@ -21,7 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.datasource.username=sa",
         "spring.datasource.password=",
         "batch.scheduler.enabled=false",
-        "batch.seed-count=1050",
+        "batch.student-count=1050",
+        "batch.max-student-count=5000",
         "batch.chunk-size=200",
         "batch.threads=3",
         "batch.work-delay-ms=0",
@@ -39,6 +40,11 @@ class StudentBatchServiceIntegrationTest {
     private SubBatchRepository subBatchRepository;
 
     @BeforeEach
+    void startFromEmptyTables() {
+        clearBatches();
+        studentRepository.deleteAllInBatch(); // tests that change the count must not leak into others
+    }
+
     void clearBatches() {
         subBatchRepository.deleteAll();
         masterBatchRepository.deleteAll();
@@ -131,6 +137,58 @@ class StudentBatchServiceIntegrationTest {
         assertThat(latest.getMasterId()).isNotEqualTo(master.getMasterId());
         assertThat(latest.getStatus()).isEqualTo(MasterBatch.Status.COMPLETE);
         assertThat(latest.getProcessedCount()).isEqualTo(1050);
+    }
+
+    @Test
+    void smallerCountProcessesOnlyTheFirstStudentsById() {
+        service.processStudentsInParallel(); // 1050 students exist
+
+        assertThat(service.processStudentsInParallel(450)).isTrue();
+
+        MasterBatch master = masterBatchRepository.findTopByOrderByMasterIdDesc().orElseThrow();
+        assertThat(master.getRequestedCount()).isEqualTo(450);
+        assertThat(master.getProcessedCount()).isEqualTo(450);
+        assertThat(master.getTotalSubBatches()).isEqualTo(3); // 200 + 200 + 50
+        List<Long> ids = subBatchRepository.findByMasterId(master.getMasterId()).stream()
+                .flatMap(sb -> sb.getStudentIds().stream()).sorted().toList();
+        assertThat(ids).isEqualTo(LongStream.rangeClosed(1, 450).boxed().toList());
+        assertThat(studentRepository.count()).isEqualTo(1050); // nothing deleted
+        assertThat(subBatchRepository.findSummariesByMasterId(master.getMasterId()))
+                .extracting(s -> s.studentCount()).containsExactly(200, 200, 50);
+    }
+
+    @Test
+    void largerCountGeneratesTheMissingStudentsAfterTheHighestId() {
+        service.processStudentsInParallel(); // 1050 students exist
+        long before = studentRepository.count();
+        assertThat(before).isEqualTo(1050);
+
+        assertThat(service.processStudentsInParallel((int) before + 300)).isTrue();
+
+        assertThat(studentRepository.count()).isEqualTo(before + 300);
+        assertThat(studentRepository.findMaxId()).isEqualTo(before + 300);
+        MasterBatch master = masterBatchRepository.findTopByOrderByMasterIdDesc().orElseThrow();
+        assertThat(master.getStatus()).isEqualTo(MasterBatch.Status.COMPLETE);
+        assertThat(master.getProcessedCount()).isEqualTo(before + 300);
+    }
+
+    @Test
+    void interruptedMasterForADifferentCountIsNotResumed() {
+        service.processStudentsInParallel(); // make sure students exist
+        clearBatches();
+
+        MasterBatch master = interruptedMaster(1);
+        master.setRequestedCount(210);
+        masterBatchRepository.save(master);
+        subBatch(master, 1, SubBatch.Status.FAILED, 1, 210);
+
+        service.processStudentsInParallel(300);
+
+        assertThat(masterBatchRepository.findById(master.getMasterId()).orElseThrow().getAttempts()).isEqualTo(1);
+        MasterBatch latest = masterBatchRepository.findTopByOrderByMasterIdDesc().orElseThrow();
+        assertThat(latest.getMasterId()).isNotEqualTo(master.getMasterId());
+        assertThat(latest.getRequestedCount()).isEqualTo(300);
+        assertThat(latest.getProcessedCount()).isEqualTo(300);
     }
 
     private MasterBatch interruptedMaster(int attempts) {

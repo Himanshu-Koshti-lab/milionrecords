@@ -5,6 +5,8 @@ spring:
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:your_secure_password}
     url: ${DB_URL:jdbc:postgresql://localhost:5432/millionrecord}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}   # connections the app keeps open; threads beyond this wait for one
   jpa:
     open-in-view: false
     hibernate:
@@ -21,7 +23,9 @@ batch:
   student-count: 100000        # students per run when none is given (scheduler, UI default); missing ones are generated
   max-student-count: 2000000   # largest count a run may ask for
   chunk-size: 2000             # students per sub-batch
-  threads: 5                   # parallel worker threads
+  threads: 5                   # sub-batches in parallel when a run does not choose (scheduler, UI default)
+  max-threads: 100             # most threads a run may ask for (UI / ?threads=)
+  virtual-threads: ${BATCH_VIRTUAL_THREADS:false}   # use virtual threads when a run does not choose
   work-delay-ms: 2             # simulated work per student
   max-attempts: 3              # runs of a failed master batch (first + resumes) before starting a new one
   scheduler:

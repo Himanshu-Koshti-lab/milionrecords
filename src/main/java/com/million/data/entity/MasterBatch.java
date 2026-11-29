@@ -29,6 +29,12 @@ public class MasterBatch {
     /** How many students this run was asked to process. Null for runs made before the count could be chosen. */
     private Integer requestedCount;
 
+    /** Parallel threads the latest attempt used. Null for runs made before threads could be chosen. */
+    private Integer threads;
+
+    /** Whether the latest attempt used virtual threads. Null for runs made before this could be chosen. */
+    private Boolean virtualThreads;
+
     /** Number of sub-batches created for this run. */
     private Integer totalSubBatches;
 

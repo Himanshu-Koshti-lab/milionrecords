@@ -46,7 +46,9 @@ StudentBatchService.processStudentsInParallel(count)
         ├─ 3. Page through the first `count` student IDs (keyset pagination, IDs only) → one
         │     SubBatch per `batch.chunk-size` IDs (status NOT_STARTED)
         ├─ 4. MasterBatch → IN_PROGRESS
-        ├─ 5. Submit each SubBatch to a pool of `batch.threads` workers (processSubBatch)
+        ├─ 5. Submit each SubBatch to this run's workers (processSubBatch): `threads` at a time,
+        │     on a fixed pool of platform threads, or one virtual thread per sub-batch limited by a
+        │     semaphore (defaults: `batch.threads`, `batch.virtual-threads`)
         │        ├─ SubBatch → IN_PROGRESS + startTime
         │        ├─ simulated work: `batch.work-delay-ms` per student
         │        ├─ ONE bulk UPDATE students SET processed_at = now WHERE id IN (chunk)
@@ -123,6 +125,8 @@ Database settings come from environment variables, with local defaults:
 | `DB_URL`      | `jdbc:postgresql://localhost:5432/millionrecord`   |
 | `DB_USERNAME` | `postgres`                                         |
 | `DB_PASSWORD` | `your_secure_password`                             |
+| `DB_POOL_SIZE` | `10` (database connections the app keeps open; threads beyond this wait for one) |
+| `BATCH_VIRTUAL_THREADS` | `false` (sets `batch.virtual-threads`) |
 
 Batch settings (`application.yml`, all can be overridden with `--batch.xxx=...`):
 
@@ -131,7 +135,9 @@ Batch settings (`application.yml`, all can be overridden with `--batch.xxx=...`)
 | `batch.student-count`            | `100000` | Students per run when no count is given (scheduled runs, and the UI's default). Missing students are generated |
 | `batch.max-student-count`        | `2000000`| Largest count a run may ask for            |
 | `batch.chunk-size`               | `2000`   | Students per sub-batch                     |
-| `batch.threads`                  | `5`      | Parallel worker threads                    |
+| `batch.threads`                  | `5`      | Sub-batches in parallel when a run does not choose (scheduled runs, the UI's default) |
+| `batch.max-threads`              | `100`    | Most threads a run may ask for             |
+| `batch.virtual-threads`          | `false`  | Use virtual threads when a run does not choose |
 | `batch.work-delay-ms`            | `2`      | Simulated work per student                 |
 | `batch.max-attempts`             | `3`      | Runs of a failed master (first + resumes) before a new master is started |
 | `batch.scheduler.enabled`        | `true`   | Turn the scheduled job on or off           |
@@ -151,18 +157,22 @@ or simply `./mvnw spring-boot:run`.
 
 | Endpoint | Response |
 |----------|----------|
-| `GET /batch-status` | `{"running": true \| false}` |
-| `GET /batch-settings` | `{"defaultStudentCount": 100000, "maxStudentCount": 2000000}` |
-| `POST /trigger-scheduler[?count=N]` | Starts a run over the first `N` students (default `batch.student-count`) in the background. **202** `{"message":"Batch processing triggered for 100,000 students."}`, **400** if `N` is not 1 to `batch.max-student-count`, or **409** if a run is already in progress |
+| `GET /batch-status` | `{"running": true \| false, "stopping": true \| false}` |
+| `POST /stop-batch[?now=true]` | Stops the run in progress: no new sub-batches start, and the run ends as `INTERRUPTED`, so the next run for the same count resumes it. Without `now`, running sub-batches finish first; with `now=true` they are interrupted too (marked `FAILED`, redone on resume). **202**, or **409** `{"message":"No batch run is in progress."}` |
+| `GET /batch-settings` | `{"defaultStudentCount": 100000, "maxStudentCount": 2000000, "defaultThreads": 5, "maxThreads": 100, "defaultVirtualThreads": false, "connectionPoolSize": 10}` |
+| `POST /trigger-scheduler[?count=N][&threads=T][&virtualThreads=true\|false]` | Starts a run over the first `N` students (default `batch.student-count`) in the background, with `T` sub-batches in parallel (default `batch.threads`) on platform or virtual threads (default `batch.virtual-threads`). **202** `{"message":"Batch processing triggered for 100,000 students on 5 platform threads."}`, **400** if `N` is not 1 to `batch.max-student-count` or `T` is not 1 to `batch.max-threads`, or **409** if a run is already in progress |
 | `GET /getMasterTable` | All master batches, newest first |
 | `GET /fetch-subBatchData[?masterId=N]` | Sub-batches of master `N` (default: the latest master). Student IDs are left out; `studentCount` is returned instead |
 | `GET /getStudentById?id=N` | One student, or **404** |
 
 ```bash
 curl -X POST 'localhost:8080/trigger-scheduler?count=250000'
+curl -X POST 'localhost:8080/trigger-scheduler?count=250000&threads=40&virtualThreads=true'
+curl -X POST 'localhost:8080/stop-batch'            # finish running sub-batches, start no more
+curl -X POST 'localhost:8080/stop-batch?now=true'   # interrupt running sub-batches too
 curl localhost:8080/getMasterTable
 # [{"masterId":1,"startTime":"2026-11-29T11:17:16.088","endTime":"2026-11-29T11:17:48.357","status":"COMPLETE",
-#   "attempts":2,"requestedCount":10000,"totalSubBatches":5,"processedCount":10000}]
+#   "attempts":2,"requestedCount":10000,"threads":5,"virtualThreads":false,"totalSubBatches":5,"processedCount":10000}]
 curl 'localhost:8080/fetch-subBatchData?masterId=1'
 # [{"id":1,"batchNumber":1,"status":"COMPLETED","startTime":"...","endTime":"...","masterBatch_id":1,"studentCount":2000}, ...]
 curl 'localhost:8080/getStudentById?id=42'
@@ -176,7 +186,10 @@ and it refreshes every 2 s.
 
 | Part | Shows |
 |------|-------|
-| Top bar | Whether a run is in progress, an auto-refresh switch, a **Students** field (1 to 2,000,000, default 100,000, remembered in the browser) and **Run batch now** (calls `POST /trigger-scheduler?count=N`; disabled while a run is active) |
+| Layout | On screens 1700 px and wider, two halves: the selected run (header, tiles, progress, timeline) on the left; **Start a run**, **Run history** and **Sub-batches** on the right. On narrower screens the halves stack, run first. |
+| Top bar | Whether a run is in progress (*Batch running*, *Stopping…*, *Idle*) and an auto-refresh switch |
+| Start a run | A panel at the top of the page with a **Students** field (1 to 2,000,000, default 100,000), a **Threads** field (1 to 100, default 5) and a **Virtual threads** checkbox, each labelled above with its limit below; all three are remembered in the browser. Below Threads, the page shows the connection pool size and warns in amber when more threads are chosen than there are database connections. On the right: **Run batch now** (calls `POST /trigger-scheduler?count=N&threads=T&virtualThreads=…`; disabled while a run is active) and, while a run is active, **Stop** (running sub-batches finish, no new ones start) and **Stop all** (asks for confirmation, then interrupts running sub-batches too). A stopped run is resumed by the next run for the same count |
+| Run header / history | The threads each run used, for example "20 virtual threads", in the run's subtitle and in a **Threads** column |
 | Tiles | Students processed, sub-batches done (with running/failed/waiting counts), duration, and attempt number (attempt > 1 means the run was resumed) |
 | Progress | Overall % of students, and one cell per sub-batch colored by status. Hover a cell for its details. Above 120 sub-batches the cells switch to a compact grid. |
 | Sub-batch timeline | When each sub-batch started and ended. Bars that overlap ran in parallel. Above 60 sub-batches the rows shrink, without labels, so the whole run fits in one view. |
@@ -190,6 +203,14 @@ The page follows the system light/dark setting.
 | ![Dark mode, run in progress](docs/screenshots/dashboard-running-dark.png) | ![Finished run with history](docs/screenshots/dashboard-complete.png) |
 
 The screenshots come from a real run with `--batch.chunk-size=1000 --batch.threads=3`: 10 sub-batches, 3 at a time.
+
+**Two halves at 1920 px:** run #2 on the left; on the right the run panel set to 20 virtual threads (with the warning that only 10 database connections exist), the run history and the sub-batches.
+
+![Threads field, virtual threads and a run on 20 virtual threads](docs/screenshots/dashboard-virtual-threads.png)
+
+**Stacked on a laptop (1366 px):** the run first, then the run panel and the tables at full width.
+
+![Dashboard stacked at 1366 px](docs/screenshots/dashboard-laptop.png)
 Run #1 in the history was killed mid-run and then resumed, which is why it shows 2 attempts.
 
 ### 6. Actuator endpoints
@@ -245,6 +266,8 @@ INFO  [main] com.million.data.Application    : Started Application in 3.199 seco
 
 - `scheduling-1` is Spring's scheduler thread, which coordinates the run.
 - `pool-2-thread-1..5` are the worker threads, one per sub-batch. The sub-batch number is in each line.
+  Since threads are chosen per run, workers are named `batch-worker-N` (platform threads) or
+  `batch-vworker-N` (virtual threads) instead; the sample above is from before that change.
 - All 5 sub-batches run at the same time, and each takes ~20.4 s (2,000 × 10 ms simulated work).
   The parallel phase lasts **~20.5 s** for 10,000 records. Run one after another, it would take ~100 s.
 - Seeding 10,000 students takes ~0.46 s, because the inserts are batched and there is no `SELECT` per row.
@@ -344,8 +367,9 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | `CLAUDE.md` added: context, conventions and release process for Claude Code sessions |
-| 2026-11-29 | _next_ | Version bumped to `1.1.1-SNAPSHOT` for development after the v1.1.0 release |
+| 2026-11-29 | _next_ | Version bumped to `1.2.1-SNAPSHOT` for development after the v1.2.0 release |
+| 2026-11-29 | **v1.2.0** | Release (#10): threads chosen per run in the UI or with `?threads=` (1 to `batch.max-threads`, default `batch.threads`), optionally on virtual threads (`?virtualThreads=`, `batch.virtual-threads`), each run with its own worker pool and its threads recorded; stop a run with **Stop** / **Stop all** or `POST /stop-batch[?now=true]`, resumable by the next run for the same count; connection pool set to 10 (`DB_POOL_SIZE`); dashboard reorganised (Start a run panel, full width, larger text, two halves from 1700 px). Also `CLAUDE.md` for Claude Code sessions (#9) |
+| 2026-11-29 | `6b3ecd1` | Version bumped to `1.1.1-SNAPSHOT` for development after the v1.1.0 release |
 | 2026-11-29 | **v1.1.0** | Release (#7): student count per run chosen in the UI or with `?count=` (1 to 2M, default 100K); missing students are generated; `batch.seed-count` replaced by `batch.student-count` / `batch.max-student-count`; sub-batch endpoint no longer loads student IDs; dense timeline for many sub-batches |
 | 2026-11-29 | `8bea864` | Version bumped to `1.0.2-SNAPSHOT` for development after the v1.0.1 release |
 | 2026-11-29 | **v1.0.1** | Release: `students.processed_at` set with one bulk UPDATE per sub-batch; default `batch.work-delay-ms` 10 → 2 |

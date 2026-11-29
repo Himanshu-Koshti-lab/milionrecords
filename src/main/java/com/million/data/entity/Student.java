@@ -14,6 +14,7 @@ import lombok.Setter;
 import lombok.ToString;
 import org.springframework.data.domain.Persistable;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
@@ -41,6 +42,9 @@ public class Student implements Persistable<Long> {
     private String deptName;
 
     private int age;
+
+    /** When this student was last processed by a batch run; null if never. Set in bulk, one UPDATE per sub-batch. */
+    private LocalDateTime processedAt;
 
     /**
      * IDs are assigned by the application, so Spring Data cannot tell new rows from existing ones.

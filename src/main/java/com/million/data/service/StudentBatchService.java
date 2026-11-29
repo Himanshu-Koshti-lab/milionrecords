@@ -234,9 +234,16 @@ public class StudentBatchService {
             for (Long ignored : subBatch.getStudentIds()) {
                 simulateWork();
             }
+            // one bulk UPDATE for the whole chunk; safe to repeat if the sub-batch is resumed
+            int updated = studentRepository.markProcessed(subBatch.getStudentIds(), LocalDateTime.now());
+            if (updated != subBatch.getStudentIds().size()) {
+                log.warn("sub-batch {}: {} of {} students updated (missing rows were deleted?)",
+                        subBatch.getBatchNumber(), updated, subBatch.getStudentIds().size());
+            }
             subBatch.setStatus(SubBatch.Status.COMPLETED);
-            log.info("batch task processing.... completed (sub-batch {})", subBatch.getBatchNumber());
-            return subBatch.getStudentIds().size();
+            log.info("batch task processing.... completed (sub-batch {}, {} students marked processed)",
+                    subBatch.getBatchNumber(), updated);
+            return updated;
         } catch (InterruptedException | RuntimeException e) {
             subBatch.setStatus(SubBatch.Status.FAILED);
             if (e instanceof InterruptedException) {

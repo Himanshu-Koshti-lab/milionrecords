@@ -14,7 +14,11 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class StudentBatchServiceTest {
@@ -42,14 +46,18 @@ class StudentBatchServiceTest {
         assertThat(subBatch.getStatus()).isEqualTo(SubBatch.Status.FAILED);
         assertThat(subBatch.getStartTime()).isNotNull();
         assertThat(subBatch.getEndTime()).isNotNull();
+        verify(studentRepository, never()).markProcessed(anyList(), any());
     }
 
     @Test
     void completedSubBatchReturnsProcessedCount() throws InterruptedException {
-        SubBatch subBatch = SubBatch.builder().batchNumber(1).studentIds(List.of(1L, 2L, 3L)).build();
+        List<Long> ids = List.of(1L, 2L, 3L);
+        SubBatch subBatch = SubBatch.builder().batchNumber(1).studentIds(ids).build();
+        when(studentRepository.markProcessed(org.mockito.ArgumentMatchers.eq(ids), any())).thenReturn(3);
 
         assertThat(service.processSubBatch(subBatch)).isEqualTo(3);
         assertThat(subBatch.getStatus()).isEqualTo(SubBatch.Status.COMPLETED);
+        verify(studentRepository).markProcessed(org.mockito.ArgumentMatchers.eq(ids), any()); // one bulk call per chunk
     }
 
     @Test

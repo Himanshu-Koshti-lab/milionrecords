@@ -21,7 +21,7 @@ batch:
   seed-count: 10000            # students generated when the table is empty
   chunk-size: 2000             # students per sub-batch
   threads: 5                   # parallel worker threads
-  work-delay-ms: 10            # simulated work per student
+  work-delay-ms: 2             # simulated work per student
   max-attempts: 3              # runs of a failed master batch (first + resumes) before starting a new one
   scheduler:
     enabled: true

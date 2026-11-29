@@ -16,12 +16,15 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 @Slf4j
@@ -31,9 +34,21 @@ public class StudentBatchService {
     private final MasterBatchRepository masterBatchRepository;
     private final SubBatchRepository subBatchRepository;
     private final BatchProperties properties;
-    private final ExecutorService executor;        // processing threads
     private final ExecutorService triggerExecutor; // runs manually triggered batches off the request thread
     private final AtomicBoolean running = new AtomicBoolean(false);
+    /** Worker pool of the run in progress, if any; each run gets its own, sized for that run. */
+    private final AtomicReference<ExecutorService> workers = new AtomicReference<>();
+    /** Set by {@link #stop(boolean)}: no new sub-batches start, and the run ends as INTERRUPTED. */
+    private volatile boolean stopRequested;
+
+    /**
+     * How a run processes its sub-batches.
+     *
+     * @param threads        how many sub-batches run at the same time
+     * @param virtualThreads virtual threads (one per sub-batch, at most {@code threads} at once) instead of a
+     *                       fixed pool of {@code threads} platform threads
+     */
+    public record RunOptions(int threads, boolean virtualThreads) {}
 
     public StudentBatchService(StudentRepository studentRepository,
                                MasterBatchRepository masterBatchRepository,
@@ -43,12 +58,47 @@ public class StudentBatchService {
         this.masterBatchRepository = masterBatchRepository;
         this.subBatchRepository = subBatchRepository;
         this.properties = properties;
-        this.executor = Executors.newFixedThreadPool(properties.threads());
         this.triggerExecutor = Executors.newSingleThreadExecutor();
     }
 
     public boolean isRunning() {
         return running.get();
+    }
+
+    /** Whether a stop was asked for and the run in progress has not ended yet. */
+    public boolean isStopping() {
+        return running.get() && stopRequested;
+    }
+
+    /**
+     * Stops the run in progress. No new sub-batches start; the run ends as {@code INTERRUPTED}, so the next run for
+     * the same count resumes it. With {@code now}, sub-batches already running are interrupted too (they end as
+     * {@code FAILED} and are redone on resume); otherwise they are left to finish.
+     *
+     * @return {@code true} if a run was in progress and has been told to stop, {@code false} if nothing was running
+     */
+    public boolean stop(boolean now) {
+        if (!running.get()) {
+            return false;
+        }
+        stopRequested = true;
+        log.warn("stop requested ({})", now ? "now: running sub-batches are interrupted" : "running sub-batches finish");
+        if (now) {
+            ExecutorService executor = workers.get();
+            if (executor != null) {
+                cancelAll(executor);
+            }
+        }
+        return true;
+    }
+
+    /** Interrupts running tasks and cancels queued ones, so that every future of the run completes. */
+    private static void cancelAll(ExecutorService executor) {
+        for (Runnable never : executor.shutdownNow()) {
+            if (never instanceof Future<?> f) {
+                f.cancel(false); // queued tasks that will never run: complete their futures
+            }
+        }
     }
 
     public int defaultStudentCount() {
@@ -57,6 +107,22 @@ public class StudentBatchService {
 
     public int maxStudentCount() {
         return properties.maxStudentCount();
+    }
+
+    public int defaultThreads() {
+        return properties.threads();
+    }
+
+    public int maxThreads() {
+        return properties.maxThreads();
+    }
+
+    public boolean defaultVirtualThreads() {
+        return properties.virtualThreads();
+    }
+
+    private RunOptions defaultOptions() {
+        return new RunOptions(properties.threads(), properties.virtualThreads());
     }
 
     /** Starts a background run over the default number of students. See {@link #triggerAsync(int)}. */
@@ -71,11 +137,23 @@ public class StudentBatchService {
      * @throws IllegalArgumentException if the count is not between 1 and {@code batch.max-student-count}
      */
     public boolean triggerAsync(int studentCount) {
+        return triggerAsync(studentCount, defaultOptions());
+    }
+
+    /**
+     * Starts a batch run over {@code studentCount} students in the background with the given threads, unless one
+     * is already running.
+     *
+     * @return {@code true} if a run was started, {@code false} if one is already in progress
+     * @throws IllegalArgumentException if the count or the thread count is out of range
+     */
+    public boolean triggerAsync(int studentCount, RunOptions options) {
         validateCount(studentCount);
+        validateThreads(options.threads());
         if (running.get()) {
             return false;
         }
-        triggerExecutor.submit(() -> processStudentsInParallel(studentCount));
+        triggerExecutor.submit(() -> processStudentsInParallel(studentCount, options));
         return true;
     }
 
@@ -94,18 +172,33 @@ public class StudentBatchService {
      * @throws IllegalArgumentException if the count is not between 1 and {@code batch.max-student-count}
      */
     public boolean processStudentsInParallel(int studentCount) {
+        return processStudentsInParallel(studentCount, defaultOptions());
+    }
+
+    /**
+     * Like {@link #processStudentsInParallel(int)}, with the given number and kind of threads.
+     *
+     * @throws IllegalArgumentException if the count or the thread count is out of range
+     */
+    public boolean processStudentsInParallel(int studentCount, RunOptions options) {
         validateCount(studentCount);
+        validateThreads(options.threads());
         if (!running.compareAndSet(false, true)) {
             log.info("batch run skipped: another run is in progress");
             return false;
         }
+        stopRequested = false;
         try {
             ensureStudents(studentCount);
+            if (stopRequested) {
+                log.warn("run for {} students stopped before any sub-batch started", studentCount);
+                return true;
+            }
             Optional<MasterBatch> resumable = findResumableMaster(studentCount);
             if (resumable.isPresent()) {
-                resume(resumable.get());
+                resume(resumable.get(), options);
             } else {
-                startNew(studentCount);
+                startNew(studentCount, options);
             }
             return true;
         } finally {
@@ -117,6 +210,13 @@ public class StudentBatchService {
         if (studentCount < 1 || studentCount > properties.maxStudentCount()) {
             throw new IllegalArgumentException("Student count must be between 1 and "
                     + properties.maxStudentCount() + ", was " + studentCount + ".");
+        }
+    }
+
+    private void validateThreads(int threads) {
+        if (threads < 1 || threads > properties.maxThreads()) {
+            throw new IllegalArgumentException("Threads must be between 1 and "
+                    + properties.maxThreads() + ", was " + threads + ".");
         }
     }
 
@@ -144,12 +244,14 @@ public class StudentBatchService {
                 });
     }
 
-    private void startNew(int studentCount) {
+    private void startNew(int studentCount, RunOptions options) {
         MasterBatch master = masterBatchRepository.save(MasterBatch.builder()
                 .startTime(LocalDateTime.now())
                 .status(MasterBatch.Status.START)
                 .attempts(1)
                 .requestedCount(studentCount)
+                .threads(options.threads())
+                .virtualThreads(options.virtualThreads())
                 .build());
         log.info("add master record in table... {} with status {} for {} students",
                 master.getMasterId(), master.getStatus(), studentCount);
@@ -164,10 +266,10 @@ public class StudentBatchService {
         }
         log.info("batch creation done....{}", subBatches.size());
         master.setTotalSubBatches(subBatches.size());
-        execute(master, subBatches, 0);
+        execute(master, subBatches, 0, options);
     }
 
-    private void resume(MasterBatch master) {
+    private void resume(MasterBatch master, RunOptions options) {
         int attempt = (master.getAttempts() == null ? 1 : master.getAttempts()) + 1;
         List<SubBatch> unfinished = subBatchRepository.findUnfinishedByMasterId(master.getMasterId());
         long alreadyProcessed = subBatchRepository.countCompletedStudents(master.getMasterId());
@@ -177,33 +279,68 @@ public class StudentBatchService {
 
         master.setAttempts(attempt);
         master.setEndTime(null);
-        execute(master, unfinished, alreadyProcessed);
+        master.setThreads(options.threads());
+        master.setVirtualThreads(options.virtualThreads());
+        execute(master, unfinished, alreadyProcessed, options);
+    }
+
+    /**
+     * A worker pool for one run. Platform threads: a fixed pool of {@code threads}. Virtual threads: one per
+     * sub-batch, with a semaphore letting at most {@code threads} work at once.
+     */
+    private static ExecutorService newWorkers(RunOptions options) {
+        return options.virtualThreads()
+                ? Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("batch-vworker-", 1).factory())
+                : Executors.newFixedThreadPool(options.threads(), Thread.ofPlatform().name("batch-worker-", 1).factory());
     }
 
     /** Processes the given sub-batches in parallel and records the outcome on the master. */
-    private void execute(MasterBatch master, List<SubBatch> subBatches, long alreadyProcessed) {
+    private void execute(MasterBatch master, List<SubBatch> subBatches, long alreadyProcessed, RunOptions options) {
         long processed = alreadyProcessed;
         MasterBatch.Status finalStatus = MasterBatch.Status.INTERRUPTED;
+        ExecutorService executor = newWorkers(options);
+        workers.set(executor);
+        Semaphore slots = new Semaphore(options.threads());
         try {
             master.setStatus(MasterBatch.Status.IN_PROGRESS);
             master = masterBatchRepository.save(master);
-            log.info("master update {} with status {}", master.getMasterId(), master.getStatus());
+            log.info("master update {} with status {} ({} {} threads)", master.getMasterId(), master.getStatus(),
+                    options.threads(), options.virtualThreads() ? "virtual" : "platform");
 
             List<Future<Integer>> futures = new ArrayList<>(subBatches.size());
             for (SubBatch subBatch : subBatches) {
-                futures.add(executor.submit(() -> processSubBatch(subBatch)));
+                futures.add(executor.submit(() -> {
+                    slots.acquire(); // a no-op limit for the fixed pool; the real limit for virtual threads
+                    try {
+                        if (stopRequested) {
+                            return 0; // stopped: leave it NOT_STARTED for the resume
+                        }
+                        return processSubBatch(subBatch);
+                    } finally {
+                        slots.release();
+                    }
+                }));
             }
 
             boolean anyFailed = false;
             for (Future<Integer> future : futures) {
                 try {
                     processed += future.get(); // waits for each task
+                } catch (CancellationException e) {
+                    anyFailed = true; // never ran: cancelled by stop(now)
                 } catch (ExecutionException e) {
                     anyFailed = true;
-                    log.error("sub-batch failed in master {}", master.getMasterId(), e.getCause());
+                    if (stopRequested) {
+                        log.info("sub-batch in master {} stopped: {}", master.getMasterId(), e.getCause().toString());
+                    } else {
+                        log.error("sub-batch failed in master {}", master.getMasterId(), e.getCause());
+                    }
                 }
             }
-            finalStatus = anyFailed ? MasterBatch.Status.INTERRUPTED : MasterBatch.Status.COMPLETE;
+            finalStatus = anyFailed || stopRequested ? MasterBatch.Status.INTERRUPTED : MasterBatch.Status.COMPLETE;
+            if (stopRequested) {
+                log.warn("master {} stopped on request; the next run for the same count resumes it", master.getMasterId());
+            }
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -211,6 +348,8 @@ public class StudentBatchService {
         } catch (RuntimeException e) {
             log.error("Error during parallel processing: ", e);
         } finally {
+            executor.shutdownNow(); // all futures are done here, unless this thread was interrupted
+            workers.compareAndSet(executor, null);
             finish(master, finalStatus, processed);
         }
     }
@@ -237,7 +376,7 @@ public class StudentBatchService {
         long nextId = studentRepository.findMaxId() + 1;
         int chunk = properties.chunkSize();
         log.info("generating {} students ({} exist, run needs {})", missing, existing, studentCount);
-        for (int done = 0; done < missing; done += chunk) {
+        for (int done = 0; done < missing && !stopRequested; done += chunk) {
             int size = Math.min(chunk, missing - done);
             studentRepository.saveAll(Student.generateStudents(nextId + done, size));
         }
@@ -300,7 +439,15 @@ public class StudentBatchService {
             throw e;
         } finally {
             subBatch.setEndTime(LocalDateTime.now());
-            subBatchRepository.save(subBatch);
+            // An interrupted thread (stop now, shutdown) cannot get a pooled connection: save first, then restore it.
+            boolean interrupted = Thread.interrupted();
+            try {
+                subBatchRepository.save(subBatch);
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
@@ -313,9 +460,12 @@ public class StudentBatchService {
     @PreDestroy
     void shutdownExecutor() throws InterruptedException {
         triggerExecutor.shutdown();
-        executor.shutdown();
-        if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
-            executor.shutdownNow();
+        ExecutorService executor = workers.get();
+        if (executor != null) {
+            executor.shutdown();
+            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
         }
         triggerExecutor.shutdownNow();
         log.info("Student batch worker pool shut down.");

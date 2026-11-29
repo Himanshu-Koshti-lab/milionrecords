@@ -26,7 +26,18 @@
         <option value="1000000"></option><option value="2000000"></option>
       </datalist>
       <span id="count-hint" class="count-hint">max 2,000,000</span>
+      <label for="threads">Threads</label>
+      <input id="threads" name="threads" type="number" inputmode="numeric" min="1" max="100" step="1"
+             value="5" required class="threads-input" aria-describedby="threads-hint">
+      <label class="toggle" title="One virtual thread per sub-batch, at most “Threads” working at once">
+        <input type="checkbox" id="virtual-threads" name="virtualThreads"> Virtual threads
+      </label>
+      <span id="threads-hint" class="count-hint threads-hint">max 100</span>
       <button id="trigger" class="btn-primary" type="submit">Run batch now</button>
+      <button id="stop" class="btn-secondary" type="button" disabled
+              title="No new sub-batches start; running ones finish. The run can be resumed.">Stop</button>
+      <button id="stop-all" class="btn-danger" type="button" disabled
+              title="Interrupt running sub-batches too and stop at once. The run can be resumed.">Stop all</button>
     </form>
   </div>
 </header>
@@ -84,7 +95,7 @@
       <div class="card-head"><h3>Run history</h3><span class="muted">Select a run to inspect it</span></div>
       <div class="table-wrap">
         <table class="data clickable">
-          <thead><tr><th>Run</th><th>Status</th><th class="num">Attempts</th><th class="num">Processed</th><th>Started</th><th class="num">Duration</th></tr></thead>
+          <thead><tr><th>Run</th><th>Status</th><th class="num">Attempts</th><th class="num">Processed</th><th>Threads</th><th>Started</th><th class="num">Duration</th></tr></thead>
           <tbody id="history-body"></tbody>
         </table>
       </div>

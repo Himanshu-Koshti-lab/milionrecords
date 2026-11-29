@@ -17,6 +17,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.List;
 import java.util.Optional;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,11 +42,22 @@ class DataProcessResourceTest {
     @MockitoBean
     private StudentRepository studentRepository;
 
-    @Test
-    void triggerReturns202WhenStartedAnd409WhenBusy() throws Exception {
+    private void defaults() {
         when(service.defaultStudentCount()).thenReturn(100_000);
         when(service.maxStudentCount()).thenReturn(2_000_000);
-        when(service.triggerAsync(100_000)).thenReturn(true, false);
+        when(service.defaultThreads()).thenReturn(5);
+        when(service.maxThreads()).thenReturn(100);
+        when(service.defaultVirtualThreads()).thenReturn(false);
+    }
+
+    private static StudentBatchService.RunOptions opts(int threads, boolean virtual) {
+        return new StudentBatchService.RunOptions(threads, virtual);
+    }
+
+    @Test
+    void triggerReturns202WhenStartedAnd409WhenBusy() throws Exception {
+        defaults();
+        when(service.triggerAsync(100_000, opts(5, false))).thenReturn(true, false);
 
         mvc.perform(post("/trigger-scheduler")).andExpect(status().isAccepted());
         mvc.perform(post("/trigger-scheduler")).andExpect(status().isConflict());
@@ -52,29 +65,74 @@ class DataProcessResourceTest {
 
     @Test
     void triggerUsesTheGivenCountAndRejectsOutOfRange() throws Exception {
-        when(service.defaultStudentCount()).thenReturn(100_000);
-        when(service.maxStudentCount()).thenReturn(2_000_000);
-        when(service.triggerAsync(2_000_000)).thenReturn(true);
+        defaults();
+        when(service.triggerAsync(2_000_000, opts(5, false))).thenReturn(true);
 
         mvc.perform(post("/trigger-scheduler").param("count", "2000000"))
                 .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.message").value("Batch processing triggered for 2,000,000 students."));
+                .andExpect(jsonPath("$.message").value("Batch processing triggered for 2,000,000 students on 5 platform threads."));
         mvc.perform(post("/trigger-scheduler").param("count", "2000001")).andExpect(status().isBadRequest());
         mvc.perform(post("/trigger-scheduler").param("count", "0")).andExpect(status().isBadRequest());
         mvc.perform(post("/trigger-scheduler").param("count", "abc")).andExpect(status().isBadRequest());
-        verify(service, never()).triggerAsync(2_000_001);
-        verify(service, never()).triggerAsync(0);
+        verify(service, never()).triggerAsync(org.mockito.ArgumentMatchers.eq(2_000_001), any());
+        verify(service, never()).triggerAsync(org.mockito.ArgumentMatchers.eq(0), any());
     }
 
     @Test
-    void batchSettingsReportDefaultAndMaxCount() throws Exception {
-        when(service.defaultStudentCount()).thenReturn(100_000);
-        when(service.maxStudentCount()).thenReturn(2_000_000);
+    void triggerPassesThreadsAndVirtualAndRejectsOutOfRangeThreads() throws Exception {
+        defaults();
+        when(service.triggerAsync(1_000, opts(40, true))).thenReturn(true);
+
+        mvc.perform(post("/trigger-scheduler").param("count", "1000").param("threads", "40").param("virtualThreads", "true"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.message").value("Batch processing triggered for 1,000 students on 40 virtual threads."));
+        verify(service).triggerAsync(1_000, opts(40, true));
+
+        mvc.perform(post("/trigger-scheduler").param("threads", "0")).andExpect(status().isBadRequest());
+        mvc.perform(post("/trigger-scheduler").param("threads", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Threads must be between 1 and 100."));
+        mvc.perform(post("/trigger-scheduler").param("threads", "x")).andExpect(status().isBadRequest());
+        verify(service, never()).triggerAsync(anyInt(), org.mockito.ArgumentMatchers.argThat(o -> o.threads() < 1 || o.threads() > 100));
+    }
+
+    @Test
+    void batchSettingsReportCountsThreadsAndPoolSize() throws Exception {
+        defaults();
 
         mvc.perform(get("/batch-settings"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.defaultStudentCount").value(100_000))
-                .andExpect(jsonPath("$.maxStudentCount").value(2_000_000));
+                .andExpect(jsonPath("$.maxStudentCount").value(2_000_000))
+                .andExpect(jsonPath("$.defaultThreads").value(5))
+                .andExpect(jsonPath("$.maxThreads").value(100))
+                .andExpect(jsonPath("$.defaultVirtualThreads").value(false))
+                .andExpect(jsonPath("$.connectionPoolSize").value(10));
+    }
+
+    @Test
+    void stopReturns202WhenARunIsStoppedAnd409WhenNothingRuns() throws Exception {
+        when(service.stop(false)).thenReturn(true, false);
+        when(service.stop(true)).thenReturn(true);
+
+        mvc.perform(post("/stop-batch"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.message").value("Stopping: running sub-batches finish, no new ones start."));
+        mvc.perform(post("/stop-batch")).andExpect(status().isConflict());
+        mvc.perform(post("/stop-batch").param("now", "true"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.message").value("Stopping all: running sub-batches are interrupted and no new ones start."));
+        verify(service).stop(true);
+    }
+
+    @Test
+    void batchStatusReportsStopping() throws Exception {
+        when(service.isRunning()).thenReturn(true);
+        when(service.isStopping()).thenReturn(true);
+
+        mvc.perform(get("/batch-status"))
+                .andExpect(jsonPath("$.running").value(true))
+                .andExpect(jsonPath("$.stopping").value(true));
     }
 
     @Test

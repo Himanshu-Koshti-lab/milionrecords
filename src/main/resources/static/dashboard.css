@@ -60,6 +60,12 @@ h3 { font-size: 14px; }
 .run-form input[aria-invalid="true"] { border-color: var(--st-critical); }
 .count-hint { font-size: 12px; min-width: 9em; }
 .run-form input[aria-invalid="true"] ~ .count-hint { color: var(--st-critical); }
+.run-form { flex-wrap: wrap; justify-content: flex-end; }
+.run-form .threads-input { width: 5em; }
+.run-form .toggle input { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+.threads-hint { min-width: 14em; }
+.threads-hint.warn { color: var(--st-warning, #b45309); }
+#count-hint { min-width: 7em; }
 .toggle { color: var(--ink-2); font-size: 13px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
 
 .run-indicator { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
@@ -77,6 +83,15 @@ h3 { font-size: 14px; }
 .btn-primary:hover { filter: brightness(1.08); }
 .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
 .btn-primary:focus-visible, .clickable tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-secondary, .btn-danger {
+  font: inherit; font-weight: 600; border-radius: 8px; padding: 7px 12px; cursor: pointer; background: var(--surface);
+}
+.btn-secondary { color: var(--ink); border: 1px solid var(--axis); }
+.btn-danger { color: var(--st-critical); border: 1px solid var(--st-critical); }
+.btn-danger:hover:not(:disabled) { color: #fff; background: var(--st-critical); }
+.btn-secondary:hover:not(:disabled) { border-color: var(--ink-2); }
+.btn-secondary:disabled, .btn-danger:disabled { opacity: .45; cursor: not-allowed; }
+.btn-secondary:focus-visible, .btn-danger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .toast {
   position: fixed; right: 24px; bottom: 24px; z-index: 10;

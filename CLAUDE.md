@@ -50,6 +50,22 @@ java -jar target/millionRecord-*.jar --batch.scheduler.enabled=false --batch.wor
   - it asked for the same count (`requestedCount`).
 
   Otherwise a new master starts.
+- **Threads per run:** `POST /trigger-scheduler?threads=T&virtualThreads=…` or the dashboard's **Threads** field
+  and **Virtual threads** checkbox (1 to `batch.max-threads`, default `batch.threads` / `batch.virtual-threads`).
+  - Each run creates its own worker pool (`StudentBatchService.newWorkers`) and shuts it down at the end.
+    Platform: a fixed pool named `batch-worker-N`. Virtual: one `batch-vworker-N` per sub-batch, limited to
+    `T` at once by a `Semaphore`. Out-of-range threads return 400 / throw `IllegalArgumentException`.
+  - The master records `threads` and `virtualThreads` (nullable; old masters have `null`). A resume uses the
+    resuming run's threads.
+  - The Hikari pool is 10 connections (`DB_POOL_SIZE`). Threads beyond that wait for a connection; the UI warns.
+- **Stop:** `POST /stop-batch[?now=true]` or the dashboard's **Stop** / **Stop all** call `StudentBatchService.stop(now)`.
+  - It sets `stopRequested`: queued sub-batches return 0 without running (left `NOT_STARTED`), seeding stops
+    between chunks, and the master ends `INTERRUPTED`, so the next run for the same count resumes it.
+  - `now` also calls `cancelAll`: `shutdownNow()` interrupts running sub-batches (saved as `FAILED`), and the
+    queued tasks it returns are **cancelled**. Without that their futures never complete and the run hangs;
+    a test fails if it is removed.
+  - `processSubBatch` clears the interrupt flag while saving the sub-batch's final status, then restores it:
+    an interrupted thread cannot borrow a pooled connection.
 - One run at a time: the scheduler and manual triggers share an `AtomicBoolean` guard.
 - Each sub-batch stamps `students.processed_at` with **one bulk UPDATE**, not one write per student.
 - `GET /batch-settings` returns `{defaultStudentCount, maxStudentCount}`. The dashboard reads it once at load.
@@ -72,12 +88,16 @@ java -jar target/millionRecord-*.jar --batch.scheduler.enabled=false --batch.wor
 ## Tests
 
 - `StudentBatchServiceTest`: unit tests with mocks, built as
-  `new BatchProperties(studentCount, maxStudentCount, chunkSize, threads, workDelayMs, maxAttempts)`.
+  `new BatchProperties(studentCount, maxStudentCount, chunkSize, threads, workDelayMs, maxAttempts, maxThreads, virtualThreads)`.
   Update the call if the record changes.
+- `StudentBatchThreadsIntegrationTest`: H2 runs with `work-delay-ms=1`, so sub-batches overlap. It checks from the
+  sub-batch start/end times that a run never has more sub-batches in flight than its threads, for platform and
+  virtual threads. It also covers **Stop** (running sub-batches finish, the next run resumes) and **Stop all** on
+  platform and virtual threads (the run must end, interrupted sub-batches are `FAILED`, the next run resumes).
 - `StudentBatchServiceIntegrationTest`: H2 with small numbers (1,050 students, chunk 200).
   - `@BeforeEach` clears batches **and students**, because tests that change the count must not leak into others.
 - `DataProcessResourceTest`: `@WebMvcTest` with mocked repositories and service.
-- Add tests for every behaviour change. The count has grown from 12 to 18.
+- Add tests for every behaviour change. The count has grown from 12 to 32.
 
 ## Verifying changes for real
 

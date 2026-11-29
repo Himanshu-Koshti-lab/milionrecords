@@ -27,7 +27,7 @@ class StudentBatchServiceTest {
     private final SubBatchRepository subBatchRepository = mock(SubBatchRepository.class);
     private final StudentBatchService service = new StudentBatchService(
             studentRepository, mock(MasterBatchRepository.class), subBatchRepository,
-            new BatchProperties(10, 100, 5, 1, 1, 3));
+            new BatchProperties(10, 100, 5, 1, 1, 3, 8, false));
 
     @AfterEach
     void cleanUp() throws InterruptedException {
@@ -67,6 +67,24 @@ class StudentBatchServiceTest {
         assertThatThrownBy(() -> service.triggerAsync(101)).isInstanceOf(IllegalArgumentException.class);
         verify(studentRepository, never()).count();
         assertThat(service.isRunning()).isFalse();
+    }
+
+    @Test
+    void threadsOutsideOneToMaxAreRejectedBeforeAnythingRuns() {
+        var zero = new StudentBatchService.RunOptions(0, false);
+        var tooMany = new StudentBatchService.RunOptions(9, true);
+        assertThatThrownBy(() -> service.processStudentsInParallel(10, zero)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.processStudentsInParallel(10, tooMany)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.triggerAsync(10, tooMany)).isInstanceOf(IllegalArgumentException.class);
+        verify(studentRepository, never()).count();
+        assertThat(service.isRunning()).isFalse();
+    }
+
+    @Test
+    void defaultThreadSettingsComeFromProperties() {
+        assertThat(service.defaultThreads()).isEqualTo(1);
+        assertThat(service.maxThreads()).isEqualTo(8);
+        assertThat(service.defaultVirtualThreads()).isFalse();
     }
 
     @Test

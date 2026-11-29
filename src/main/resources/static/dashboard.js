@@ -16,14 +16,21 @@
   const statusOf = s => STATUS[s] || { kind: 'pending', icon: '?', label: s || 'Unknown' };
 
   const COUNT_KEY = 'millionRecords.studentCount';
+  const THREADS_KEY = 'millionRecords.threads';
+  const VIRTUAL_KEY = 'millionRecords.virtualThreads';
 
   const state = {
     selectedId: null,   // null = follow the latest run
     defaultCount: 100000,
     maxCount: 2000000,
+    defaultThreads: 5,
+    maxThreads: 100,
+    defaultVirtual: false,
+    poolSize: 10,
     masters: [],
     subs: [],
     running: false,
+    stopping: false,
     timer: null,
   };
 
@@ -81,11 +88,13 @@
     try {
       const [status, masters] = await Promise.all([getJson('batch-status'), getJson('getMasterTable')]);
       state.running = status.running;
+      state.stopping = Boolean(status.stopping);
       state.masters = masters;
       const master = selectedMaster();
       state.subs = master ? await getJson(`fetch-subBatchData?masterId=${encodeURIComponent(master.masterId)}`) : [];
       render();
-      setIndicator(state.running ? 'true' : 'false', state.running ? 'Batch running' : 'Idle');
+      setIndicator(state.running ? 'true' : 'false',
+        state.stopping ? 'Stopping…' : state.running ? 'Batch running' : 'Idle');
       $('last-update').textContent = fmtTime(new Date());
     } catch (e) {
       console.error(e);
@@ -114,6 +123,9 @@
     ind.dataset.running = running;
     ind.querySelector('.label').textContent = label;
     $('trigger').disabled = running === 'true';
+    const canStop = running === 'true' && !state.stopping;
+    $('stop').disabled = !canStop;
+    $('stop-all').disabled = !canStop;
   }
 
   function render() {
@@ -124,6 +136,11 @@
     renderTimeline(master);
     renderSubTable();
     renderHistory(master);
+  }
+
+  /** "5 platform threads", "40 virtual threads". */
+  function threadsLabel(m) {
+    return `${m.threads} ${m.virtualThreads ? 'virtual' : 'platform'} thread${m.threads === 1 ? '' : 's'}`;
   }
 
   function renderHeader(master) {
@@ -139,6 +156,7 @@
     $('master-subtitle').textContent = [
       `Started ${fmtDateTime(parseTime(master.startTime))}`,
       master.requestedCount != null && `${nf.format(master.requestedCount)} students requested`,
+      master.threads != null && threadsLabel(master),
       latest ? (state.selectedId == null ? 'following the latest run' : 'latest run') : 'past run',
     ].filter(Boolean).join(' · ');
     statusEl.replaceWith(Object.assign(chip(master.status), { id: 'master-status' }));
@@ -292,7 +310,7 @@
   function renderHistory(selected) {
     const body = $('history-body');
     if (!state.masters.length) {
-      body.replaceChildren(el('tr', { class: 'empty-row' }, el('td', { colspan: '6', text: 'No runs yet' })));
+      body.replaceChildren(el('tr', { class: 'empty-row' }, el('td', { colspan: '7', text: 'No runs yet' })));
       return;
     }
     body.replaceChildren(...state.masters.map((m, i) => {
@@ -303,6 +321,7 @@
         el('td', { class: 'num', text: String(m.attempts ?? 1) }),
         el('td', { class: 'num', text: (m.processedCount != null ? nf.format(m.processedCount) : '–')
           + (m.requestedCount != null ? ` / ${nf.format(m.requestedCount)}` : '') }),
+        el('td', { text: m.threads != null ? `${m.threads}${m.virtualThreads ? ' virtual' : ''}` : '–' }),
         el('td', { text: fmtDateTime(start) }),
         el('td', { class: 'num', text: fmtDuration(spanMs(start, end)) }));
       const select = () => {
@@ -374,11 +393,38 @@
     return ok;
   }
 
+  // ---------------------------------------------------------------- threads
+  const threadsInput = $('threads');
+  const virtualInput = $('virtual-threads');
+
+  /** The threads typed in the field, or null if not a whole number between 1 and the server's maximum. */
+  function readThreads() {
+    const raw = threadsInput.value.trim();
+    const n = Number(raw);
+    return raw !== '' && Number.isInteger(n) && n >= 1 && n <= state.maxThreads ? n : null;
+  }
+
+  function validateThreads() {
+    const n = readThreads();
+    const ok = n != null;
+    threadsInput.setAttribute('aria-invalid', String(!ok));
+    const hint = $('threads-hint');
+    hint.classList.toggle('warn', ok && n > state.poolSize);
+    hint.textContent = !ok ? `1 to ${state.maxThreads}`
+      : n > state.poolSize ? `${state.poolSize} DB connections: ${n - state.poolSize} will wait`
+      : `max ${state.maxThreads} · ${state.poolSize} DB connections`;
+    return ok;
+  }
+
   async function loadSettings() {
     try {
       const s = await getJson('batch-settings');
       state.defaultCount = s.defaultStudentCount;
       state.maxCount = s.maxStudentCount;
+      state.defaultThreads = s.defaultThreads ?? state.defaultThreads;
+      state.maxThreads = s.maxThreads ?? state.maxThreads;
+      state.defaultVirtual = s.defaultVirtualThreads ?? state.defaultVirtual;
+      state.poolSize = s.connectionPoolSize ?? state.poolSize;
     } catch (e) {
       console.error(e); // keep the built-in defaults
     }
@@ -386,9 +432,18 @@
     const saved = Number(localStorage.getItem(COUNT_KEY));
     countInput.value = String(Number.isInteger(saved) && saved >= 1 && saved <= state.maxCount ? saved : state.defaultCount);
     validateCount();
+
+    threadsInput.max = String(state.maxThreads);
+    const savedThreads = Number(localStorage.getItem(THREADS_KEY));
+    threadsInput.value = String(Number.isInteger(savedThreads) && savedThreads >= 1 && savedThreads <= state.maxThreads
+      ? savedThreads : state.defaultThreads);
+    const savedVirtual = localStorage.getItem(VIRTUAL_KEY);
+    virtualInput.checked = savedVirtual == null ? state.defaultVirtual : savedVirtual === 'true';
+    validateThreads();
   }
 
   countInput.addEventListener('input', validateCount);
+  threadsInput.addEventListener('input', validateThreads);
 
   $('run-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -398,10 +453,20 @@
       countInput.focus();
       return;
     }
+    const threads = readThreads();
+    if (!validateThreads()) {
+      toast(`Enter a whole number of threads from 1 to ${state.maxThreads}.`);
+      threadsInput.focus();
+      return;
+    }
+    const virtual = virtualInput.checked;
     localStorage.setItem(COUNT_KEY, String(count));
+    localStorage.setItem(THREADS_KEY, String(threads));
+    localStorage.setItem(VIRTUAL_KEY, String(virtual));
     $('trigger').disabled = true;
     try {
-      const r = await fetch(`trigger-scheduler?count=${count}`, { method: 'POST' });
+      const q = new URLSearchParams({ count, threads, virtualThreads: virtual });
+      const r = await fetch(`trigger-scheduler?${q}`, { method: 'POST' });
       const body = await r.json().catch(() => ({}));
       toast(body.message || (r.ok ? 'Batch triggered.' : `Could not trigger (HTTP ${r.status})`));
       state.selectedId = null;
@@ -410,6 +475,22 @@
     }
     setTimeout(refresh, 400);
   });
+
+  // ---------------------------------------------------------------- stop
+  async function stopRun(now) {
+    if (now && !confirm('Stop all now? Running sub-batches are interrupted. The run can be resumed later.')) return;
+    $('stop').disabled = $('stop-all').disabled = true;
+    try {
+      const r = await fetch(`stop-batch?now=${now}`, { method: 'POST' });
+      const body = await r.json().catch(() => ({}));
+      toast(body.message || (r.ok ? 'Stopping.' : `Could not stop (HTTP ${r.status})`));
+    } catch (e) {
+      toast('Server unreachable.');
+    }
+    setTimeout(refresh, 300);
+  }
+  $('stop').addEventListener('click', () => stopRun(false));
+  $('stop-all').addEventListener('click', () => stopRun(true));
 
   $('auto-refresh').addEventListener('change', () => { refresh(); schedule(); });
   window.addEventListener('resize', () => renderTimeline(selectedMaster()));

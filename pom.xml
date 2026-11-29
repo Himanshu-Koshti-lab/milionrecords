@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>com.million.data</groupId>
 	<artifactId>millionRecord</artifactId>
-	<version>1.0.1-SNAPSHOT</version>
+	<version>1.0.1</version>
 	<name>millionRecord</name>
 	<description>To batch process millions of records in batch</description>
 	<url/>

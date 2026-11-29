@@ -339,7 +339,7 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | `students.processed_at` set with one bulk UPDATE per sub-batch; default `batch.work-delay-ms` 10 → 2 |
+| 2026-11-29 | **v1.0.1** | Release: `students.processed_at` set with one bulk UPDATE per sub-batch; default `batch.work-delay-ms` 10 → 2 |
 | 2026-11-29 | `9c51782` | Version bumped to `1.0.1-SNAPSHOT` for development after the v1.0.0 release |
 | 2026-11-29 | **v1.0.0** | Release: monitoring UI at `/`, `GET /batch-status` (#3) |
 | 2026-11-29 | `8b73a86` | Resume failed/crashed master batches (`batch.max-attempts`), single-run guard, REST endpoints ported from `subbatch` |

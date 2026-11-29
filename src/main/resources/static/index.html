@@ -17,34 +17,51 @@
       <span class="dot" aria-hidden="true"></span><span class="label">Connecting…</span>
     </span>
     <label class="toggle"><input type="checkbox" id="auto-refresh" checked> Auto-refresh</label>
-    <form id="run-form" class="run-form" novalidate>
-      <label for="student-count">Students</label>
-      <input id="student-count" name="count" type="number" inputmode="numeric" min="1" max="2000000" step="1"
-             value="100000" list="count-presets" required aria-describedby="count-hint">
-      <datalist id="count-presets">
-        <option value="10000"></option><option value="100000"></option><option value="500000"></option>
-        <option value="1000000"></option><option value="2000000"></option>
-      </datalist>
-      <span id="count-hint" class="count-hint">max 2,000,000</span>
-      <label for="threads">Threads</label>
-      <input id="threads" name="threads" type="number" inputmode="numeric" min="1" max="100" step="1"
-             value="5" required class="threads-input" aria-describedby="threads-hint">
-      <label class="toggle" title="One virtual thread per sub-batch, at most “Threads” working at once">
-        <input type="checkbox" id="virtual-threads" name="virtualThreads"> Virtual threads
-      </label>
-      <span id="threads-hint" class="count-hint threads-hint">max 100</span>
-      <button id="trigger" class="btn-primary" type="submit">Run batch now</button>
-      <button id="stop" class="btn-secondary" type="button" disabled
-              title="No new sub-batches start; running ones finish. The run can be resumed.">Stop</button>
-      <button id="stop-all" class="btn-danger" type="button" disabled
-              title="Interrupt running sub-batches too and stop at once. The run can be resumed.">Stop all</button>
-    </form>
   </div>
 </header>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <main>
+  <section class="card run-card" aria-labelledby="run-card-title">
+    <div class="card-head">
+      <h3 id="run-card-title">Start a run</h3>
+      <span class="muted">A run's threads are fixed when it starts. Stop it to change them; the next run for the same count resumes it.</span>
+    </div>
+    <form id="run-form" class="run-form" novalidate>
+      <div class="field">
+        <label for="student-count">Students</label>
+        <input id="student-count" name="count" type="number" inputmode="numeric" min="1" max="2000000" step="1"
+               value="100000" list="count-presets" required aria-describedby="count-hint">
+        <datalist id="count-presets">
+          <option value="10000"></option><option value="100000"></option><option value="500000"></option>
+          <option value="1000000"></option><option value="2000000"></option>
+        </datalist>
+        <span id="count-hint" class="count-hint">max 2,000,000</span>
+      </div>
+      <div class="field">
+        <label for="threads">Threads</label>
+        <input id="threads" name="threads" type="number" inputmode="numeric" min="1" max="100" step="1"
+               value="5" required class="threads-input" aria-describedby="threads-hint">
+        <span id="threads-hint" class="count-hint threads-hint">max 100</span>
+      </div>
+      <div class="field field-check">
+        <span class="field-label" aria-hidden="true">Thread type</span>
+        <label class="toggle" title="One virtual thread per sub-batch, at most “Threads” working at once">
+          <input type="checkbox" id="virtual-threads" name="virtualThreads"> Virtual threads
+        </label>
+        <span class="count-hint">off = fixed pool of platform threads</span>
+      </div>
+      <div class="run-actions">
+        <button id="trigger" class="btn-primary" type="submit">Run batch now</button>
+        <button id="stop" class="btn-secondary" type="button" disabled
+                title="No new sub-batches start; running ones finish. The run can be resumed.">Stop</button>
+        <button id="stop-all" class="btn-danger" type="button" disabled
+                title="Interrupt running sub-batches too and stop at once. The run can be resumed.">Stop all</button>
+      </div>
+    </form>
+  </section>
+
   <section class="selected-head">
     <div>
       <h2 id="master-title">No batch yet</h2>

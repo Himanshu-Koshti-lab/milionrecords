@@ -186,7 +186,8 @@ and it refreshes every 2 s.
 
 | Part | Shows |
 |------|-------|
-| Top bar | Whether a run is in progress, an auto-refresh switch, a **Students** field (1 to 2,000,000, default 100,000), a **Threads** field (1 to 100, default 5), a **Virtual threads** checkbox, **Run batch now** (calls `POST /trigger-scheduler?count=N&threads=T&virtualThreads=…`; disabled while a run is active), and, while a run is active, **Stop** (running sub-batches finish, no new ones start) and **Stop all** (asks for confirmation, then interrupts running sub-batches too). The status reads *Stopping…* until the run ends; a stopped run is resumed by the next run for the same count. All three choices are remembered in the browser. Next to Threads, the page shows the connection pool size, and warns in amber when more threads are chosen than there are database connections |
+| Top bar | Whether a run is in progress (*Batch running*, *Stopping…*, *Idle*) and an auto-refresh switch |
+| Start a run | A panel at the top of the page with a **Students** field (1 to 2,000,000, default 100,000), a **Threads** field (1 to 100, default 5) and a **Virtual threads** checkbox, each labelled above with its limit below; all three are remembered in the browser. Below Threads, the page shows the connection pool size and warns in amber when more threads are chosen than there are database connections. On the right: **Run batch now** (calls `POST /trigger-scheduler?count=N&threads=T&virtualThreads=…`; disabled while a run is active) and, while a run is active, **Stop** (running sub-batches finish, no new ones start) and **Stop all** (asks for confirmation, then interrupts running sub-batches too). A stopped run is resumed by the next run for the same count |
 | Run header / history | The threads each run used, for example "20 virtual threads", in the run's subtitle and in a **Threads** column |
 | Tiles | Students processed, sub-batches done (with running/failed/waiting counts), duration, and attempt number (attempt > 1 means the run was resumed) |
 | Progress | Overall % of students, and one cell per sub-batch colored by status. Hover a cell for its details. Above 120 sub-batches the cells switch to a compact grid. |
@@ -202,7 +203,7 @@ The page follows the system light/dark setting.
 
 The screenshots come from a real run with `--batch.chunk-size=1000 --batch.threads=3`: 10 sub-batches, 3 at a time.
 
-**Choosing threads:** a run of 10,000 students on 20 virtual threads, with the warning that only 10 database connections exist.
+**Start a run:** the run panel set to 20 virtual threads, with the warning that only 10 database connections exist, above the latest run.
 
 ![Threads field, virtual threads and a run on 20 virtual threads](docs/screenshots/dashboard-virtual-threads.png)
 Run #1 in the history was killed mid-run and then resumed, which is why it shows 2 attempts.
@@ -361,6 +362,7 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
+| 2026-11-29 | _this PR_ | Dashboard reorganised: run controls moved from the top bar into a **Start a run** panel (labelled fields, actions on the right); the top bar keeps the run status and auto-refresh |
 | 2026-11-29 | _this PR_ | Stop a run from the UI (**Stop**, **Stop all**) or `POST /stop-batch[?now=true]`; a stopped run ends `INTERRUPTED` and is resumed by the next run for the same count; `GET /batch-status` reports `stopping` |
 | 2026-11-29 | _this PR_ | Threads chosen per run in the UI or with `?threads=` (1 to `batch.max-threads`, default `batch.threads`), optionally on virtual threads (`?virtualThreads=`, `batch.virtual-threads`); each run gets its own worker pool and records its threads; connection pool set to 10 (`DB_POOL_SIZE`) |
 | 2026-11-29 | _this PR_ | `CLAUDE.md` added: context, conventions and release process for Claude Code sessions |

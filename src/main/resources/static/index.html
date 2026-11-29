@@ -22,90 +22,82 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<main>
-  <section class="card run-card" aria-labelledby="run-card-title">
-    <div class="card-head">
-      <h3 id="run-card-title">Start a run</h3>
-      <span class="muted">A run's threads are fixed when it starts. Stop it to change them; the next run for the same count resumes it.</span>
-    </div>
-    <form id="run-form" class="run-form" novalidate>
-      <div class="field">
-        <label for="student-count">Students</label>
-        <input id="student-count" name="count" type="number" inputmode="numeric" min="1" max="2000000" step="1"
-               value="100000" list="count-presets" required aria-describedby="count-hint">
-        <datalist id="count-presets">
-          <option value="10000"></option><option value="100000"></option><option value="500000"></option>
-          <option value="1000000"></option><option value="2000000"></option>
-        </datalist>
-        <span id="count-hint" class="count-hint">max 2,000,000</span>
+<main class="split">
+  <div class="col col-run" aria-label="Selected run">
+    <section class="selected-head">
+      <div>
+        <h2 id="master-title">No batch yet</h2>
+        <p id="master-subtitle" class="muted">Start a run with “Run batch now”, or wait for the scheduler.</p>
       </div>
-      <div class="field">
-        <label for="threads">Threads</label>
-        <input id="threads" name="threads" type="number" inputmode="numeric" min="1" max="100" step="1"
-               value="5" required class="threads-input" aria-describedby="threads-hint">
-        <span id="threads-hint" class="count-hint threads-hint">max 100</span>
-      </div>
-      <div class="field field-check">
-        <span class="field-label" aria-hidden="true">Thread type</span>
-        <label class="toggle" title="One virtual thread per sub-batch, at most “Threads” working at once">
-          <input type="checkbox" id="virtual-threads" name="virtualThreads"> Virtual threads
-        </label>
-        <span class="count-hint">off = fixed pool of platform threads</span>
-      </div>
-      <div class="run-actions">
-        <button id="trigger" class="btn-primary" type="submit">Run batch now</button>
-        <button id="stop" class="btn-secondary" type="button" disabled
-                title="No new sub-batches start; running ones finish. The run can be resumed.">Stop</button>
-        <button id="stop-all" class="btn-danger" type="button" disabled
-                title="Interrupt running sub-batches too and stop at once. The run can be resumed.">Stop all</button>
-      </div>
-    </form>
-  </section>
+      <span id="master-status" class="chip" hidden></span>
+    </section>
 
-  <section class="selected-head">
-    <div>
-      <h2 id="master-title">No batch yet</h2>
-      <p id="master-subtitle" class="muted">Start a run with “Run batch now”, or wait for the scheduler.</p>
-    </div>
-    <span id="master-status" class="chip" hidden></span>
-  </section>
+    <section class="tiles" aria-label="Selected batch summary">
+      <div class="tile"><span class="tile-label">Students processed</span><span class="tile-value" id="t-processed">–</span><span class="tile-sub" id="t-processed-sub"></span></div>
+      <div class="tile"><span class="tile-label">Sub-batches done</span><span class="tile-value" id="t-subs">–</span><span class="tile-sub" id="t-subs-sub"></span></div>
+      <div class="tile"><span class="tile-label">Duration</span><span class="tile-value" id="t-duration">–</span><span class="tile-sub" id="t-duration-sub"></span></div>
+      <div class="tile"><span class="tile-label">Attempt</span><span class="tile-value" id="t-attempts">–</span><span class="tile-sub" id="t-attempts-sub"></span></div>
+    </section>
 
-  <section class="tiles" aria-label="Selected batch summary">
-    <div class="tile"><span class="tile-label">Students processed</span><span class="tile-value" id="t-processed">–</span><span class="tile-sub" id="t-processed-sub"></span></div>
-    <div class="tile"><span class="tile-label">Sub-batches done</span><span class="tile-value" id="t-subs">–</span><span class="tile-sub" id="t-subs-sub"></span></div>
-    <div class="tile"><span class="tile-label">Duration</span><span class="tile-value" id="t-duration">–</span><span class="tile-sub" id="t-duration-sub"></span></div>
-    <div class="tile"><span class="tile-label">Attempt</span><span class="tile-value" id="t-attempts">–</span><span class="tile-sub" id="t-attempts-sub"></span></div>
-  </section>
-
-  <section class="card">
-    <div class="card-head">
-      <h3>Progress</h3>
-      <span class="muted" id="progress-pct"></span>
-    </div>
-    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress">
-      <div class="progress-fill" id="progress-fill"></div>
-    </div>
-    <div class="legend" id="legend"></div>
-    <div class="grid-cells" id="cells" aria-label="Sub-batch status grid"></div>
-  </section>
-
-  <section class="card">
-    <div class="card-head">
-      <h3>Sub-batch timeline</h3>
-      <span class="muted">When each sub-batch ran. Overlapping bars ran in parallel.</span>
-    </div>
-    <div id="timeline" class="timeline"></div>
-  </section>
-
-  <div class="two-col">
     <section class="card">
-      <div class="card-head"><h3>Sub-batches</h3><span class="muted" id="subs-count"></span></div>
-      <div class="table-wrap">
-        <table class="data">
-          <thead><tr><th>#</th><th>Status</th><th class="num">Students</th><th>Started</th><th class="num">Duration</th></tr></thead>
-          <tbody id="subs-body"></tbody>
-        </table>
+      <div class="card-head">
+        <h3>Progress</h3>
+        <span class="muted" id="progress-pct"></span>
       </div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="grid-cells" id="cells" aria-label="Sub-batch status grid"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>Sub-batch timeline</h3>
+        <span class="muted">When each sub-batch ran. Overlapping bars ran in parallel.</span>
+      </div>
+      <div id="timeline" class="timeline"></div>
+    </section>
+  </div>
+
+  <div class="col col-side">
+    <section class="card run-card" aria-labelledby="run-card-title">
+      <div class="card-head">
+        <h3 id="run-card-title">Start a run</h3>
+        <span class="muted">A run's threads are fixed when it starts. Stop it to change them; the next run for the same count resumes it.</span>
+      </div>
+      <form id="run-form" class="run-form" novalidate>
+        <div class="field">
+          <label for="student-count">Students</label>
+          <input id="student-count" name="count" type="number" inputmode="numeric" min="1" max="2000000" step="1"
+                 value="100000" list="count-presets" required aria-describedby="count-hint">
+          <datalist id="count-presets">
+            <option value="10000"></option><option value="100000"></option><option value="500000"></option>
+            <option value="1000000"></option><option value="2000000"></option>
+          </datalist>
+          <span id="count-hint" class="count-hint">max 2,000,000</span>
+        </div>
+        <div class="field">
+          <label for="threads">Threads</label>
+          <input id="threads" name="threads" type="number" inputmode="numeric" min="1" max="100" step="1"
+                 value="5" required class="threads-input" aria-describedby="threads-hint">
+          <span id="threads-hint" class="count-hint threads-hint">max 100</span>
+        </div>
+        <div class="field field-check">
+          <span class="field-label" aria-hidden="true">Thread type</span>
+          <label class="toggle" title="One virtual thread per sub-batch, at most “Threads” working at once">
+            <input type="checkbox" id="virtual-threads" name="virtualThreads"> Virtual threads
+          </label>
+          <span class="count-hint">off = fixed pool of platform threads</span>
+        </div>
+        <div class="run-actions">
+          <button id="trigger" class="btn-primary" type="submit">Run batch now</button>
+          <button id="stop" class="btn-secondary" type="button" disabled
+                  title="No new sub-batches start; running ones finish. The run can be resumed.">Stop</button>
+          <button id="stop-all" class="btn-danger" type="button" disabled
+                  title="Interrupt running sub-batches too and stop at once. The run can be resumed.">Stop all</button>
+        </div>
+      </form>
     </section>
 
     <section class="card">
@@ -114,6 +106,16 @@
         <table class="data clickable">
           <thead><tr><th>Run</th><th>Status</th><th class="num">Attempts</th><th class="num">Processed</th><th>Threads</th><th>Started</th><th class="num">Duration</th></tr></thead>
           <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>Sub-batches</h3><span class="muted" id="subs-count"></span></div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>#</th><th>Status</th><th class="num">Students</th><th>Started</th><th class="num">Duration</th></tr></thead>
+          <tbody id="subs-body"></tbody>
         </table>
       </div>
     </section>

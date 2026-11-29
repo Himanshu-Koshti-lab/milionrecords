@@ -108,8 +108,14 @@ main { padding: 24px 32px 32px; display: grid; gap: 20px; }
 .card { background: var(--surface); border: 1px solid var(--grid); border-radius: var(--radius); padding: 20px 24px; min-width: 0; }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .card-head .muted { font-size: 14px; }
-.two-col { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; }
-@media (max-width: 1600px) { .two-col { grid-template-columns: 1fr; } }
+/* Two halves: the selected run on the left, controls and tables on the right; stacked on narrow screens. */
+.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.split > .footer { grid-column: 1 / -1; }
+.col { display: grid; gap: 20px; min-width: 0; align-content: start; }
+.col-run .tiles { grid-template-columns: repeat(2, 1fr); }
+.split table.data th, .split table.data td { padding-left: 9px; padding-right: 9px; }
+/* Run history needs ~800 px for its 7 columns: split only when each half gets that much. */
+@media (max-width: 1700px) { .split { grid-template-columns: 1fr; } }
 
 /* ---------- stat tiles ---------- */
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }

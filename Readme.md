@@ -5,6 +5,9 @@ It splits the records into chunks (sub-batches), tracks each run in a **master b
 and works through the chunks on a thread pool.
 
 The demo data set is a `students` table, filled with generated records on the first run.
+A built-in **monitoring UI** at `http://localhost:8080/` shows runs as they happen.
+
+![Batch Monitor while a run is in progress](docs/screenshots/dashboard-running.png)
 
 ---
 
@@ -82,7 +85,9 @@ src/main/java/com/million/data/
 └── service/
     ├── StudentBatchScheduler.java       # schedules the job
     └── StudentBatchService.java         # seeding, sub-batch creation, resume, parallel processing, status tracking
-src/main/resources/application.yml
+src/main/resources/
+├── application.yml
+└── static/                              # monitoring UI (index.html, dashboard.js, dashboard.css)
 src/test/java/...                        # context, integration (H2) and unit tests
 ```
 
@@ -141,6 +146,7 @@ or simply `./mvnw spring-boot:run`.
 
 | Endpoint | Response |
 |----------|----------|
+| `GET /batch-status` | `{"running": true \| false}` |
 | `POST /trigger-scheduler` | Starts a run in the background. **202** `{"message":"Batch processing triggered manually."}`, or **409** if a run is already in progress |
 | `GET /getMasterTable` | All master batches, newest first |
 | `GET /fetch-subBatchData[?masterId=N]` | Sub-batches of master `N` (default: the latest master). Student IDs are left out; `studentCount` is returned instead |
@@ -157,7 +163,30 @@ curl 'localhost:8080/getStudentById?id=42'
 # {"id":42,"name":"Rohan 9117","deptName":"Electronics","age":26}
 ```
 
-### 5. Actuator endpoints
+### 5. Monitoring UI
+
+Open **http://localhost:8080/**. The page is plain HTML/JS served by Spring Boot, with no build step,
+and it refreshes every 2 s.
+
+| Part | Shows |
+|------|-------|
+| Top bar | Whether a run is in progress, an auto-refresh switch, and **Run batch now** (calls `POST /trigger-scheduler`; disabled while a run is active) |
+| Tiles | Students processed, sub-batches done (with running/failed/waiting counts), duration, and attempt number (attempt > 1 means the run was resumed) |
+| Progress | Overall % of students, and one cell per sub-batch colored by status. Hover a cell for its details. Above 120 sub-batches the cells switch to a compact grid. |
+| Sub-batch timeline | When each sub-batch started and ended. Bars that overlap ran in parallel. |
+| Sub-batches / Run history | Tables of the selected run's sub-batches and of all runs. Click a past run to inspect it; click the latest one to follow live runs again. |
+
+Statuses always appear as icon + label (✓ Completed, spinner In progress, ○ Waiting, ✕ Failed), never as color alone.
+The page follows the system light/dark setting.
+
+| In progress (dark) | Finished |
+|---|---|
+| ![Dark mode, run in progress](docs/screenshots/dashboard-running-dark.png) | ![Finished run with history](docs/screenshots/dashboard-complete.png) |
+
+The screenshots come from a real run with `--batch.chunk-size=1000 --batch.threads=3`: 10 sub-batches, 3 at a time.
+Run #1 in the history was killed mid-run and then resumed, which is why it shows 2 attempts.
+
+### 6. Actuator endpoints
 
 | Endpoint                                    | Purpose                  |
 |---------------------------------------------|--------------------------|
@@ -309,7 +338,8 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | Resume failed/crashed master batches (`batch.max-attempts`), single-run guard, REST endpoints ported from `subbatch` |
+| 2026-11-29 | _this PR_ | Monitoring UI at `/`, `GET /batch-status` |
+| 2026-11-29 | `8b73a86` | Resume failed/crashed master batches (`batch.max-attempts`), single-run guard, REST endpoints ported from `subbatch` |
 | 2026-11-29 | `eae75e2` | Fix known issues: sub-batch status tracking, scheduler, executor shutdown, paging, batched inserts, config via env vars, H2 tests, unused code removed |
 | 2026-11-29 | `4ae7183` | README: setup, run logs, review notes, change log |
 | 2025-08-23 | `6b9f8f1` | README: setup section updated |

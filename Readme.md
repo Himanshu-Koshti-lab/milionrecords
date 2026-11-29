@@ -362,7 +362,7 @@ Taken from the `master` git history:
 
 | Date       | Commit    | Change |
 |------------|-----------|--------|
-| 2026-11-29 | _this PR_ | Dashboard reorganised: run controls moved from the top bar into a **Start a run** panel (labelled fields, actions on the right); the top bar keeps the run status and auto-refresh |
+| 2026-11-29 | _this PR_ | Dashboard reorganised: run controls moved from the top bar into a **Start a run** panel (labelled fields, actions on the right); the top bar keeps the run status and auto-refresh. The page uses the full screen width, with larger, higher-contrast text and roomier tables; Sub-batches and Run history sit side by side from 1600 px, stacked below |
 | 2026-11-29 | _this PR_ | Stop a run from the UI (**Stop**, **Stop all**) or `POST /stop-batch[?now=true]`; a stopped run ends `INTERRUPTED` and is resumed by the next run for the same count; `GET /batch-status` reports `stopping` |
 | 2026-11-29 | _this PR_ | Threads chosen per run in the UI or with `?threads=` (1 to `batch.max-threads`, default `batch.threads`), optionally on virtual threads (`?virtualThreads=`, `batch.virtual-threads`); each run gets its own worker pool and records its threads; connection pool set to 10 (`DB_POOL_SIZE`) |
 | 2026-11-29 | _this PR_ | `CLAUDE.md` added: context, conventions and release process for Claude Code sessions |

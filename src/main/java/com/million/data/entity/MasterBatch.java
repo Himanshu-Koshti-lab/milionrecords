@@ -4,8 +4,6 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
 
 @Entity
 @Table(name = "master_batches")
@@ -25,8 +23,14 @@ public class MasterBatch {
     @Enumerated(EnumType.STRING)
     private Status status;
 
-    @Column(name = "student_id")
-    private List<Long> studentIds = new ArrayList<>();
+    /** Number of sub-batches created for this run. */
+    private Integer totalSubBatches;
+
+    /**
+     * Number of students processed successfully. The IDs themselves live on the sub-batches;
+     * storing every ID here would put up to a million values in one column.
+     */
+    private Long processedCount;
 
     // --------------------------------------------------------------------
     // Status values

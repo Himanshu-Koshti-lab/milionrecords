@@ -37,6 +37,12 @@ public class DataProcessResource {
                 .body(Map.of("message", "A batch run is already in progress."));
     }
 
+    /** Whether a batch run is in progress right now. Polled by the monitoring UI. */
+    @GetMapping("/batch-status")
+    public Map<String, Boolean> getBatchStatus() {
+        return Map.of("running", studentBatchService.isRunning());
+    }
+
     /** All master batches, newest first. */
     @GetMapping("/getMasterTable")
     public List<MasterBatch> getMasterResponse() {

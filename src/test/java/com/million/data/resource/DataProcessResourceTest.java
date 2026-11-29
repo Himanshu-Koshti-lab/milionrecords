@@ -46,6 +46,15 @@ class DataProcessResourceTest {
     }
 
     @Test
+    void batchStatusReportsRunningFlag() throws Exception {
+        when(service.isRunning()).thenReturn(true);
+
+        mvc.perform(get("/batch-status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.running").value(true));
+    }
+
+    @Test
     void subBatchesDefaultToLatestMasterAndHideStudentIds() throws Exception {
         MasterBatch latest = MasterBatch.builder().masterId(7L).status(MasterBatch.Status.COMPLETE).build();
         when(masterBatchRepository.findTopByOrderByMasterIdDesc()).thenReturn(Optional.of(latest));

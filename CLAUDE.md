@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-Context for Claude Code sessions in this repo. `Readme.md` is the full user documentation (flow diagram,
-config table, endpoints, UI, logs, change log). This file covers what you need to work here and the
-conventions and lessons from earlier sessions.
+Context for Claude Code sessions in this repo. The user documentation is `README.md` (short: what it is, screenshots,
+how to run) plus one page per topic in `docs/` (index: `docs/README.md`); the change log is `CHANGELOG.md`. This file
+covers what you need to work here and the conventions and lessons from earlier sessions.
 
 ## What this is
 
@@ -68,7 +68,8 @@ java -jar target/millionRecord-*.jar --batch.scheduler.enabled=false --batch.wor
     an interrupted thread cannot borrow a pooled connection.
 - One run at a time: the scheduler and manual triggers share an `AtomicBoolean` guard.
 - Each sub-batch stamps `students.processed_at` with **one bulk UPDATE**, not one write per student.
-- `GET /batch-settings` returns `{defaultStudentCount, maxStudentCount}`. The dashboard reads it once at load.
+- `GET /batch-settings` returns `{defaultStudentCount, maxStudentCount, defaultThreads, maxThreads, defaultVirtualThreads,
+  connectionPoolSize}`. The dashboard reads it once at load.
 - Schema changes rely on `ddl-auto: update`. New columns must be nullable or have a default, and existing
   rows can hold `null` (old masters have no `requestedCount`).
 
@@ -119,9 +120,11 @@ java -jar target/millionRecord-*.jar --batch.scheduler.enabled=false --batch.wor
   1. Run `git switch master && git pull`.
   2. Delete the local branch.
   3. Confirm the merge with `gh pr view N`.
-- Every PR updates the **Change Log** table at the bottom of `Readme.md`. Add a row with `_this PR_` in the
-  Commit column; it is replaced at release time.
-- Also update the matching `Readme.md` sections (flow diagram, config table, endpoints, UI) when behaviour changes.
+- Every PR updates the table in `CHANGELOG.md`. Add a row with `_this PR_` in the Commit column; it is replaced
+  at release time.
+- Also update the matching `docs/` page when behaviour changes: `how-it-works.md` (flow diagram), `configuration.md`
+  (settings; the only list of them), `api.md` (endpoints; the only list of them), `dashboard.md` (UI). Retake
+  screenshots in `docs/screenshots/` when the UI changes.
 - Commit messages: an imperative subject, a bullet body, and the trailer
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (or the attribution the session specifies).
 - PR descriptions have `## Summary`, `## Test plan` (checkboxes with real results), and the footer
@@ -133,11 +136,11 @@ java -jar target/millionRecord-*.jar --batch.scheduler.enabled=false --batch.wor
 2. On `master`, create a branch: `git switch -c release/vX.Y.Z`.
 3. **Commit 1, "Release vX.Y.Z":**
    - Set `pom.xml` `<version>` to `X.Y.Z` (line 13; the pom must match the tag).
-   - In the Change Log, turn the `_this PR_` row(s) into `**vX.Y.Z** | Release (#PR): ...`.
+   - In `CHANGELOG.md`, turn the `_this PR_` row(s) into `**vX.Y.Z** | Release (#PR): ...`.
 4. Run `./mvnw clean package`. All tests must pass. Note the jar's `sha256sum`.
 5. **Commit 2, "Bump version to X.Y.(Z+1)-SNAPSHOT after vX.Y.Z release":**
    - Update the pom.
-   - Add a `_next_` Change Log row. The previous `_next_` row gets its real short hash.
+   - Add a `_next_` row to `CHANGELOG.md`. The previous `_next_` row gets its real short hash.
 6. Push the branch, then tag **commit 1** and push the tag:
    `git tag -a vX.Y.Z <commit1> -m "..." && git push origin vX.Y.Z`.
 7. Open a PR "Release vX.Y.Z". Ask the user to merge it with a **merge commit** (not squash or rebase), so the
